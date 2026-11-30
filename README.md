@@ -72,6 +72,10 @@ Made by [Clement](https://www.linkedin.com/in/clementsg).
 
 ## Changelog
 
+**1.3.1**
+- Search works with extra words: a Chinese title typed with the singer in English (or anything else) also searches the Chinese part on its own
+- Typed search flips Traditional ↔ Simplified both ways when nothing is found
+
 **1.3.0**
 - Album art on search results, recent songs and Song info (from Apple's iTunes catalogue, when available)
 - Listen understands English singer names better: Apple's Taiwan catalogue gives the Chinese name (A Han → 周思涵) before asking the AI

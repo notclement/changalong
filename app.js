@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.0';
+const VERSION = '1.3.1';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -135,7 +135,8 @@ function notAlbumOnly(list, q) {
 }
 async function searchQ(q) { return rank(notAlbumOnly(await api('/search?q=' + encodeURIComponent(q)), q)); }
 const cleanT = s => String(s || '').replace(/[（(\[【].*?[）)\]】]/g, '').replace(/\s*[-–]\s*(live|remaster.*|伴奏|ktv).*$/i, '').trim();
-const zhPart = s => [...String(s || '')].filter(isZh).join('');        // "你我他的故事 The Story of Us Three" → "你我他的故事"
+const zhRuns = s => (String(s || '').match(/[\u3400-\u9fff\uf900-\ufaff々〇]+/g) || []).sort((a, b) => b.length - a.length);
+const zhPart = s => zhRuns(s)[0] || '';        // the longest Chinese run: "你我他的故事 The Story of Us Three" → "你我他的故事"
 const squash = s => simp(String(s || '')).replace(/[\s·・.,，。'’!?！？-]+/g, '').toLowerCase();
 const sameSong = (r, t) => { const a = squash(r.trackName), b = squash(t); return !!a && !!b && (a.includes(b) || (b.includes(a) && a.length >= 2)); };
 // Singer check: Shazam's singer vs a result's. Works across Traditional/Simplified (squash simplifies both),
@@ -381,11 +382,27 @@ async function doSearch(q) {
   if (/^[a-z]{2,10}$/.test(ini)) return searchInitials(ini, q);
   try {
     let list = await searchQ(q);
-    if (!list.length && simp(q) !== q) list = await searchQ(simp(q));     // nothing in Traditional: quietly try Simplified
+    const my = searchSeq, tr = window.toTraditional || (s => s), uniq = a => [...new Set(a)];
+    // nothing as typed: quietly flip Traditional ↔ Simplified
+    for (const x of uniq([simp(q), tr(q)])) { if (list.length || my !== searchSeq) break; if (x !== q) list = await searchQ(x); }
+    // still nothing and the search mixes a Chinese title with other words ("我不再想你了 Kuan Hong & 小鼠"):
+    // search each Chinese part on its own (longest first, both scripts), then put results by the other words' singer first
+    const runs = zhRuns(q).filter(r => [...r].length >= 2);
+    if (!list.length && runs.length && runs.join('') !== q.replace(/\s+/g, '')) {
+      for (const r of runs) {
+        for (const x of uniq([r, simp(r), tr(r)])) { if (my !== searchSeq) return; const got = await searchQ(x); if (got.length) { list = got; break; } }
+        if (list.length) {
+          const rest = q.replace(r, ' ').trim(); list = [...list.filter(x => sameSinger(x, [rest])), ...list.filter(x => !sameSinger(x, [rest]))];
+          if (r !== runs[0]) { const near = list; list = []; list.near = near; }   // only a shorter part (e.g. the singer) matched: show as closest, not as the song
+          break;
+        }
+      }
+    }
     if (!list.length) {
-      const my = searchSeq;
+      const partNear = list.near;
       list = await findVariants(q.replace(/\s+/g, ' '), '', m => { if (my === searchSeq) $('#results').innerHTML = sugg + '<div class="seeking"><span class="spin"></span><div><b>No exact match yet</b><div class="muted">' + esc(m) + '</div></div></div>'; });
       if (my !== searchSeq) return;
+      if (!list.length && !(list.near && list.near.length) && partNear) list.near = partNear;
     }
     // a short run of letters is probably pinyin initials: put Chinese titles first
     if (/^[a-z]{2,8}$/i.test(q.replace(/\s+/g, ''))) list = [...list.filter(r => [...(r.trackName || '')].some(isZh)), ...list.filter(r => ![...(r.trackName || '')].some(isZh))];
