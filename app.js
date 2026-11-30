@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -138,13 +138,45 @@ const cleanT = s => String(s || '').replace(/[（(\[【].*?[）)\]】]/g, '').re
 const zhPart = s => [...String(s || '')].filter(isZh).join('');        // "你我他的故事 The Story of Us Three" → "你我他的故事"
 const squash = s => simp(String(s || '')).replace(/[\s·・.,，。'’!?！？-]+/g, '').toLowerCase();
 const sameSong = (r, t) => { const a = squash(r.trackName), b = squash(t); return !!a && !!b && (a.includes(b) || (b.includes(a) && a.length >= 2)); };
+// Singer check: Shazam's singer vs a result's. Works across Traditional/Simplified (squash simplifies both),
+// duets ("A & B") and, via the AI-looked-up Chinese name, English vs Chinese names (Joi Chua ↔ 蔡淳佳).
+const singerParts = a => String(a || '').split(/\s*(?:&|,|，|、|\/|;|\bx\b|\bfeat\.?|\bft\.?|\band\b)\s*/i).map(squash).filter(x => x.length >= 2);
+const sameSinger = (r, names) => { const ra = squash(r.artistName); return !!ra && names.some(n => singerParts(n).some(p => ra.includes(p) || (p.includes(ra) && ra.length >= 2))); };
+// Shazam's title/singer → lyrics. Search as given first; if that finds nothing, quietly retry in Simplified.
+// A result is opened by itself only if its title matches AND its singer is the one Shazam heard (.sure);
+// otherwise the results are listed for the user to pick.
 async function findByMeta(title, artist, onStep) {
+  const T = cleanT(title), A = cleanT(artist), sT = simp(T), sA = simp(A), enc = encodeURIComponent;
   const tries = [];
-  if (title && artist) tries.push('/search?track_name=' + encodeURIComponent(title) + '&artist_name=' + encodeURIComponent(artist));
-  if (title && artist) tries.push('/search?q=' + encodeURIComponent(cleanT(title) + ' ' + cleanT(artist)));
-  if (title) tries.push('/search?q=' + encodeURIComponent(cleanT(title)));
-  for (const p of tries) { const r = rank(await api(p)); if (r.length) return r; }
-  return findVariants(cleanT(title), cleanT(artist), onStep);
+  if (title && artist) tries.push('/search?track_name=' + enc(title) + '&artist_name=' + enc(artist));
+  if (T && A) tries.push('/search?q=' + enc(T + ' ' + A));
+  if (T) tries.push('/search?q=' + enc(T));
+  if (sT !== T || sA !== A) { if (sA) tries.push('/search?q=' + enc(sT + ' ' + sA)); tries.push('/search?q=' + enc(sT)); }
+  let names = A ? [A] : [];
+  const pool = [], seen = new Set();
+  let good = r => sameSong(r, T) && (!A || sameSinger(r, names));
+  const add = rs => { for (const r of rs) if (!seen.has(r.id)) { seen.add(r.id); pool.push(r); } };
+  for (const p of tries) {
+    const q = new URLSearchParams(p.split('?')[1]).get('q');
+    add(rank(q ? notAlbumOnly(await api(p), q) : (await api(p)) || []));
+    if (pool.some(good)) break;
+  }
+  // singer given in English/romanised and nothing matched: look up their Chinese name and check again
+  if (A && !pool.some(good) && ![...A].some(isZh)) {
+    onStep && onStep('Checking the singer’s Chinese name…');
+    const zh = await singerZh(A, T);
+    if (zh) { names = [A, zh]; if (!pool.some(good)) add(await searchQ(sT + ' ' + zh)); }
+  }
+  let list = pool.length ? pool : await findVariants(T, A, onStep);
+  if (list.vs && list.vs.length) {          // the AI named the song's Chinese title/singer: those count as the same song and singer
+    const titles = [T, ...list.vs.map(v => v.s)]; names = [...names, ...list.vs.map(v => v.a).filter(Boolean)];
+    good = r => titles.some(t => sameSong(r, t)) && (!A || sameSinger(r, names));
+  }
+  const sure = list.filter(good), rest = list.filter(r => !good(r));
+  const out = rank([...sure, ...rest]); out.sure = sure.length > 0; out.ai = list.ai; out.near = list.near;
+  out.sort((a, b) => good(b) - good(a));
+  log('match check', T, '·', names.join(' / '), '→', out.sure ? 'same song and singer' : 'not sure, listing results');
+  return out;
 }
 // Nothing under the exact name: try the Chinese part only, Traditional/Simplified spellings, then ask the AI for the Chinese title.
 // Only songs whose title matches are opened; anything else comes back as .near (closest results) for the user to pick.
@@ -167,19 +199,19 @@ async function findVariants(title, artist, onStep) {
   const wants = [zt].concat(vs.map(v => v.s));
   const okAny = r => wants.some(w => sameSong(r, w));
   for (const v of vs) for (const q of [v.s + ' ' + v.a, v.s, v.t]) {
-    const hit = await tryQ(q, v.s); if (hit) { hit.ai = true; return hit; }
+    const hit = await tryQ(q, v.s); if (hit) { hit.ai = true; hit.vs = vs; return hit; }
   }
   // by singer only: their songs, keeping one whose title matches any of the names above
   for (const a of [...new Set([za, ...vs.map(v => v.a)].filter(Boolean))].slice(0, 3)) {
     onStep && onStep('Looking through ' + a + '’s songs…');
     if (done.has(a)) continue; done.add(a);
     const r = await searchQ(a); for (const x of r) if (!seen.has(x.id)) { seen.add(x.id); near.push(x); }
-    const hit = r.filter(okAny); if (hit.length) { hit.ai = true; return hit; }
+    const hit = r.filter(okAny); if (hit.length) { hit.ai = true; hit.vs = vs; return hit; }
   }
   if (!near.length && [...zt].length >= 4) await tryQ([...zt].slice(0, Math.ceil([...zt].length / 2)).join(''), '\u0000');   // start of the title: closest results only
   // closest first: most characters in common with any of the names
   const score = r => Math.max(...wants.map(w => { const a = new Set(squash(r.trackName)), b = [...squash(w)]; return b.length ? b.filter(c => a.has(c)).length / b.length : 0; }));
-  const out = []; out.near = rank(near).map(r => [score(r), r]).filter(x => x[0] >= 0.34).sort((a, b) => b[0] - a[0]).map(x => x[1]); return out;
+  const out = []; out.vs = vs; out.near = rank(near).map(r => [score(r), r]).filter(x => x[0] >= 0.34).sort((a, b) => b[0] - a[0]).map(x => x[1]); return out;
 }
 
 
@@ -305,6 +337,7 @@ async function doSearch(q) {
   if (/^[a-z]{2,10}$/.test(ini)) return searchInitials(ini, q);
   try {
     let list = await searchQ(q);
+    if (!list.length && simp(q) !== q) list = await searchQ(simp(q));     // nothing in Traditional: quietly try Simplified
     if (!list.length) {
       const my = searchSeq;
       list = await findVariants(q.replace(/\s+/g, ' '), '', m => { if (my === searchSeq) $('#results').innerHTML = sugg + '<div class="seeking"><span class="spin"></span><div><b>No exact match yet</b><div class="muted">' + esc(m) + '</div></div></div>'; });
@@ -740,17 +773,21 @@ function titleReading(t, lang) {
 function tapSize() { const b = $('#bTap'); if (b) b.classList.toggle('tb', !song || !song.timed || mode !== 'run'); }
 // Singer line: Chinese name + pinyin. Shazam often gives an English/romanised name ("Vae Xu"); the AI looks up the Chinese one (许嵩).
 function artistLine(a) { const z = simp(a || ''), py = pyText(z); return z + (py ? ' (' + py + ')' : ''); }
-async function showSingerZh(s) {
-  const a = (s.artist || '').trim();
-  if (!a || s.lang !== 'zh' || [...a].some(isZh)) return;
+async function singerZh(a, title) {
+  a = (a || '').trim(); if (!a || [...a].some(isZh)) return '';
   const ck = 'zhname.' + a; let zh = store.get(ck, null);
   if (zh == null) {
-    const t = await aiText('What is the Chinese name of the singer or band "' + a + '"' + (s.title ? ', who sings "' + simp(s.title) + '"' : '') +
+    const t = await aiText('What is the Chinese name of the singer or band "' + a + '"' + (title ? ', who sings "' + simp(title) + '"' : '') +
       '? Reply with only the name in Simplified Chinese. If you are not sure, reply UNKNOWN.', null, x => !!x.trim());
     const n = (t || '').trim().split('\n')[0].replace(/^["“]|["”。.]$/g, '').trim();
     zh = /^[\u3400-\u9fff·・&、\s]{2,16}$/.test(n) ? simp(n) : '';
-    store.set(ck, zh); log('singer name', a, '→', zh || 'unknown');
+    if (t) store.set(ck, zh); log('singer name', a, '→', zh || 'unknown');
   }
+  return zh;
+}
+async function showSingerZh(s) {
+  if (s.lang !== 'zh') return;
+  const zh = await singerZh(s.artist, s.title);
   if (!zh || song !== s) return;
   s.artistZh = zh;
   setLine($('#sA'), esc(artistLine(zh)));
@@ -894,6 +931,10 @@ async function loadShortcutSong(title, artist, q) {
     if (q && !list.length) list = await findVariants(q, '', step);
     if (!list.length) { renderResults(list, title || q); return true; }
     renderResults(list, title || q);
+    if (!q && artist && !list.sure) {           // found the title, but not by the singer Shazam heard: let the user pick
+      $('#results').insertAdjacentHTML('afterbegin', '<p class="msg">Found “' + esc(title) + '”, but not by ' + esc(artist) + '. Pick the right version:</p>');
+      return true;
+    }
     openRecord(recFromLrclib(list[0]), list);
     toast((list.ai ? 'Closest match: ' : 'Found ') + list[0].trackName);
   } catch (e) { log('shortcut lookup failed', e); $('#results').innerHTML = '<p class="msg">Couldn’t reach the lyrics server. Check your connection, then search below.</p>'; }

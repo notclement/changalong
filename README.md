@@ -72,6 +72,10 @@ Made by [Clement](https://www.linkedin.com/in/clementsg).
 
 ## Changelog
 
+**1.2.1**
+- Nothing found in Traditional? Search quietly retries in Simplified
+- Listen only opens a song by itself when the title and singer both match what Shazam heard (Traditional/Simplified and English/Chinese names count as the same); otherwise you pick from the results
+
 **1.2.0**
 - Search ignores album names: results must match the title or singer
 
