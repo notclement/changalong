@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.2.2';
+const VERSION = '1.3.0';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -164,8 +164,11 @@ async function findByMeta(title, artist, onStep) {
   // singer given in English/romanised and nothing matched: look up their Chinese name and check again
   if (A && !pool.some(good) && ![...A].some(isZh)) {
     onStep && onStep('Checking the singer’s Chinese name…');
-    const zh = await singerZh(A, T);
-    if (zh) { names = [A, zh]; if (!pool.some(good)) add(await searchQ(sT + ' ' + zh)); }
+    const it = await itunesFind(T, A);
+    let zh = it && it.zhArtist;
+    if (zh) { store.set('zhname.' + A, zh); names = [A, zh]; }
+    if (!pool.some(good)) { const z2 = await singerZh(A, T); if (z2) { names = [...names, z2]; zh = zh || z2; } }
+    if (zh && !pool.some(good)) add(await searchQ(sT + ' ' + zh));
   }
   let list = pool.length ? pool : await findVariants(T, A, onStep);
   if (list.vs && list.vs.length) {          // the AI named the song's Chinese title/singer: those count as the same song and singer
@@ -241,23 +244,64 @@ function show(view) {
 }
 function resultRow(r, extra) {
   const synced = !!r.syncedLyrics;
-  return '<button class="res" data-id="' + esc(r.id) + '"><span class="art">' + esc(simp((r.trackName || '?').trim().charAt(0))) + '</span><span class="rm"><div class="t">' + esc(simp(r.trackName)) + '</div>' + tpRow(r.trackName) + '<div class="a">' + esc(withPy(r.artistName)) + (r.albumName ? ' · ' + esc(r.albumName) : '') + (r.duration ? ' · ' + fmt(r.duration) : '') + '</div></span><span class="badges"><span class="badge">' + (extra || (synced ? (/<\d+:\d+/.test(r.syncedLyrics) ? 'Word synced' : 'Synced') : 'Lyrics only')) + '</span>' + [versionTag(r.trackName + ' ' + (r.albumName || '')), DUET_RX.test(r.syncedLyrics || r.plainLyrics || '') ? 'Duet' : ''].filter(Boolean).map(t => '<span class="badge">' + t + '</span>').join('') + '</span></button>';
+  return '<button class="res" data-id="' + esc(r.id) + '"><span class="art" data-t="' + esc(r.trackName || '') + '" data-a="' + esc(r.artistName || '') + '">' + esc(simp((r.trackName || '?').trim().charAt(0))) + '</span><span class="rm"><div class="t">' + esc(simp(r.trackName)) + '</div>' + tpRow(r.trackName) + '<div class="a">' + esc(withPy(r.artistName)) + (r.albumName ? ' · ' + esc(r.albumName) : '') + (r.duration ? ' · ' + fmt(r.duration) : '') + '</div></span><span class="badges"><span class="badge">' + (extra || (synced ? (/<\d+:\d+/.test(r.syncedLyrics) ? 'Word synced' : 'Synced') : 'Lyrics only')) + '</span>' + [versionTag(r.trackName + ' ' + (r.albumName || '')), DUET_RX.test(r.syncedLyrics || r.plainLyrics || '') ? 'Duet' : ''].filter(Boolean).map(t => '<span class="badge">' + t + '</span>').join('') + '</span></button>';
 }
 function renderResults(list, q) {
   if (!list.length && list.near && list.near.length) {
     lastResults = list.near;
     $('#results').innerHTML = '<p class="msg">No exact match for “' + esc(q) + '”.</p><div class="sec">Closest results</div>' + list.near.slice(0, 15).map(r => resultRow(r)).join('');
-    return;
+    loadArts($('#results')); return;
   }
   lastResults = list;
   $('#results').innerHTML = list.length ? '<div class="sec">Results for “' + esc(q) + '”</div>' + list.slice(0, 25).map(r => resultRow(r)).join('')
     : '<p class="msg">No lyrics found for “' + esc(q) + '”. Try the Chinese title, or the singer’s name only.</p>';
+  loadArts($('#results'));
 }
 function renderLists() {
   const hist = store.get('hist', []);
-  const row = s => '<button class="res" data-key="' + esc(s.key) + '"><span class="art">' + esc(simp((s.title || '?').charAt(0))) + '</span><span class="rm"><div class="t">' + esc(simp(s.title)) + '</div>' + tpRow(s.title) + '<div class="a">' + esc(withPy(store.get('zhname.' + (s.artist || ''), '') || s.artist || '')) + '</div></span>' + '</button>' +
+  const row = s => '<button class="res" data-key="' + esc(s.key) + '"><span class="art" data-t="' + esc(s.title || '') + '" data-a="' + esc(s.artist || '') + '">' + esc(simp((s.title || '?').charAt(0))) + '</span><span class="rm"><div class="t">' + esc(simp(s.title)) + '</div>' + tpRow(s.title) + '<div class="a">' + esc(withPy(store.get('zhname.' + (s.artist || ''), '') || s.artist || '')) + '</div></span>' + '</button>' +
     '<a class="spot" href="https://open.spotify.com/search/' + encodeURIComponent(simp(s.title) + ' ' + (s.artist || '')) + '" target="_blank" rel="noopener" aria-label="Find on Spotify"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg>Spotify</a>';
   $('#lists').innerHTML = (hist.length ? '<div class="sec">Recent</div>' + hist.slice(0, 15).map(s => '<div class="resw">' + row(s) + '</div>').join('') : '');
+  loadArts($('#lists'), 15);
+}
+/* ---------- album art + Chinese names from Apple's iTunes Search API (free, no key; JSONP so the browser allows it) ---------- */
+let jpN = 0;
+function jsonp(url, ms = 6000) {
+  return new Promise(res => {
+    const cb = '__it' + (++jpN), s = document.createElement('script');
+    const done = v => { clearTimeout(to); delete window[cb]; s.remove(); res(v); };
+    const to = setTimeout(() => done(null), ms);
+    window[cb] = d => done(d); s.onerror = () => done(null);
+    s.src = url + '&callback=' + cb; document.head.appendChild(s);
+  });
+}
+const itSearch = async (term, country) => { const d = await jsonp('https://itunes.apple.com/search?entity=song&limit=10&country=' + country + '&term=' + encodeURIComponent(term)); return d ? d.results || [] : null; };
+// Find the song in Apple's catalogue. Shazam is Apple, so its names match the Singapore store; looking the same track up in the
+// Taiwan store gives the Chinese names (A Han → 周思涵). Returns { art, zhArtist } or null; cached per title+singer.
+async function itunesFind(title, artist) {
+  const k = 'it.' + squash(title) + '|' + squash(artist), c = store.get(k, undefined); if (c !== undefined) return c;
+  const pick = rs => rs.find(r => sameSong({ trackName: r.trackName }, title) && (!artist || sameSinger({ artistName: r.artistName }, [artist])));
+  const term = (simp(title) + ' ' + (artist || '')).trim();
+  let rs = await itSearch(term, [...String(artist || title)].some(isZh) ? 'TW' : 'SG'); if (rs == null) return null;
+  let hit = pick(rs);
+  if (!hit) { rs = await itSearch(term, 'TW'); hit = rs && pick(rs); }
+  if (!hit && window.toTraditional && toTraditional(term) !== term) { rs = await itSearch(toTraditional(term), 'TW'); hit = rs && pick(rs); }
+  let zhArtist = '';
+  if (hit && ![...(hit.artistName || '')].some(isZh)) {
+    const d = await jsonp('https://itunes.apple.com/lookup?country=TW&id=' + hit.trackId);
+    const tw = d && d.results && d.results[0]; if (tw && [...(tw.artistName || '')].some(isZh)) zhArtist = simp(tw.artistName);
+  } else if (hit) zhArtist = simp(hit.artistName);
+  const v = hit ? { art: (hit.artworkUrl100 || '').replace(/100x100bb/, '300x300bb'), zhArtist } : null;
+  store.set(k, v); log('itunes', title, artist, '→', v ? (zhArtist || 'found') : 'not found');
+  return v;
+}
+// Fill in album art on result/recent rows, a few at a time (Apple allows ~20 lookups a minute; results are cached).
+async function loadArts(box, max = 8) {
+  const spans = [...box.querySelectorAll('.art[data-t]:not(.img)')].slice(0, max);
+  for (const sp of spans) {
+    const v = await itunesFind(sp.dataset.t, sp.dataset.a);
+    if (v && v.art && sp.isConnected) { const im = new Image(); im.onload = () => { sp.style.backgroundImage = 'url("' + v.art + '")'; sp.classList.add('img'); }; im.src = v.art; }
+  }
 }
 /* ---------- local suggestions: popular KTV songs + your history, matched by pinyin initials or part of a title ---------- */
 let localIdx = null;
@@ -854,6 +898,8 @@ function openSongInfo() {
   $('#iT').textContent = simp(song.title) || 'Lyrics';
   $('#iP').textContent = titleReading(song.title, song.lang);
   $('#iA').textContent = artistLine(song.artistZh || song.artist) + (song.artistZh ? ' · ' + song.artist : '');
+  const ia = $('#iArt'); ia.hidden = true; ia.removeAttribute('src');
+  itunesFind(song.title, song.artist).then(v => { if (v && v.art) { ia.onload = () => { ia.hidden = false; }; ia.src = v.art; } });
   $('#iTags').innerHTML = tagHtml(song.tags || []);
   const lyr = song.lines.filter(l => !l.credit).map(l => l.text).join('\n').slice(0, 4500);
   $('#aTrans').href = 'https://translate.google.com/?sl=auto&tl=en&op=translate&text=' + encodeURIComponent(lyr);

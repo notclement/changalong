@@ -262,3 +262,8 @@ html,body,button,a,input,.seg,#stage{touch-action:manipulation}
 /* Korean: romanisation under each word */
 .u.ko i{font-size:calc(var(--fs)*.8)}
 .u.ko b{font-size:calc(var(--fs)*.42);white-space:nowrap}
+
+/* album art (iTunes) on result rows and in Song info; the letter tile stays when there's no art */
+.res .art{background-size:cover;background-position:center}
+.res .art.img{color:transparent;box-shadow:0 2px 8px #0004}
+.iart{display:block;width:120px;height:120px;border-radius:14px;margin:4px auto 12px;object-fit:cover;box-shadow:0 8px 24px #0006}

@@ -54,7 +54,7 @@ No AI builder? Add these actions by hand: Recognize Music → URL Encode (Shazam
 
 ## Built with
 
-[LRCLIB](https://lrclib.net) (lyrics) · [pinyin-pro](https://github.com/zh-lx/pinyin-pro) · [to-jyutping](https://github.com/CanCLID/to-jyutping) · [OpenCC](https://github.com/BYVoid/OpenCC) dictionaries · [Pollinations](https://pollinations.ai) / Gemini / [Puter](https://puter.com) (AI) · GitHub Pages
+[LRCLIB](https://lrclib.net) (lyrics) · iTunes Search API (album art) · [pinyin-pro](https://github.com/zh-lx/pinyin-pro) · [to-jyutping](https://github.com/CanCLID/to-jyutping) · [OpenCC](https://github.com/BYVoid/OpenCC) dictionaries · [Pollinations](https://pollinations.ai) / Gemini / [Puter](https://puter.com) (AI) · GitHub Pages
 
 Free, no account. Your fixes and recent songs stay on your phone.
 
@@ -71,6 +71,10 @@ Tested on iPhone 17 Pro Max only, in Safari and Chrome. Listen opens songs in yo
 Made by [Clement](https://www.linkedin.com/in/clementsg).
 
 ## Changelog
+
+**1.3.0**
+- Album art on search results, recent songs and Song info (from Apple's iTunes catalogue, when available)
+- Listen understands English singer names better: Apple's Taiwan catalogue gives the Chinese name (A Han → 周思涵) before asking the AI
 
 **1.2.2**
 - Singer-name check never waits more than 8 seconds
