@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.2.1';
+const VERSION = '1.2.2';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -128,7 +128,7 @@ const rank = list => list.filter(r => !r.instrumental && (r.syncedLyrics || r.pl
 // LRCLIB's free-text search also matches album names (有一天我會 is also an album, so every song on it came back).
 // Keep only results where each word typed is in the title or the singer; album-only matches are dropped.
 function notAlbumOnly(list, q) {
-  list = list || []; const toks = String(q || '').split(/\s+/).map(squash).filter(Boolean); if (!toks.length) return list;
+  list = list || []; const toks = String(q || '').split(/\s+/).map(squash).filter(t => t && !/^[a-z0-9]$/.test(t)); if (!toks.length) return list;   // single letters ("A Han") match everything
   const hay = r => [squash(r.trackName), squash(r.artistName)];
   const all = list.filter(r => { const h = hay(r); return toks.every(t => h.some(x => x.includes(t))); });
   return all.length ? all : list.filter(r => { const h = hay(r); return toks.some(t => h.some(x => x.includes(t))); });
@@ -777,8 +777,10 @@ async function singerZh(a, title) {
   a = (a || '').trim(); if (!a || [...a].some(isZh)) return '';
   const ck = 'zhname.' + a; let zh = store.get(ck, null);
   if (zh == null) {
-    const t = await aiText('What is the Chinese name of the singer or band "' + a + '"' + (title ? ', who sings "' + simp(title) + '"' : '') +
-      '? Reply with only the name in Simplified Chinese. If you are not sure, reply UNKNOWN.', null, x => !!x.trim());
+    // never let this hold up opening a song: give the free AI 8 seconds, then carry on without it
+    const t = await Promise.race([aiText('What is the Chinese name of the singer or band "' + a + '"' + (title ? ', who sings "' + simp(title) + '"' : '') +
+      '? Reply with only the name in Simplified Chinese. If you are not sure, reply UNKNOWN.', null, x => !!x.trim()), new Promise(r => setTimeout(() => r(null), 8000))]);
+    if (t == null) { log('singer name lookup timed out', a); return ''; }
     const n = (t || '').trim().split('\n')[0].replace(/^["“]|["”。.]$/g, '').trim();
     zh = /^[\u3400-\u9fff·・&、\s]{2,16}$/.test(n) ? simp(n) : '';
     if (t) store.set(ck, zh); log('singer name', a, '→', zh || 'unknown');

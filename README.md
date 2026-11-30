@@ -72,6 +72,10 @@ Made by [Clement](https://www.linkedin.com/in/clementsg).
 
 ## Changelog
 
+**1.2.2**
+- Singer-name check never waits more than 8 seconds
+- Single letters in a search (e.g. "A Han") no longer match everything
+
 **1.2.1**
 - Nothing found in Traditional? Search quietly retries in Simplified
 - Listen only opens a song by itself when the title and singer both match what Shazam heard (Traditional/Simplified and English/Chinese names count as the same); otherwise you pick from the results
