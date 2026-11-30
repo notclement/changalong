@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.1.9';
+const VERSION = '1.2.0';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -125,7 +125,15 @@ async function api(path) {
   finally { clearTimeout(to); }
 }
 const rank = list => list.filter(r => !r.instrumental && (r.syncedLyrics || r.plainLyrics)).sort((a, b) => (!!b.syncedLyrics - !!a.syncedLyrics));
-async function searchQ(q) { return rank(await api('/search?q=' + encodeURIComponent(q))); }
+// LRCLIB's free-text search also matches album names (有一天我會 is also an album, so every song on it came back).
+// Keep only results where each word typed is in the title or the singer; album-only matches are dropped.
+function notAlbumOnly(list, q) {
+  list = list || []; const toks = String(q || '').split(/\s+/).map(squash).filter(Boolean); if (!toks.length) return list;
+  const hay = r => [squash(r.trackName), squash(r.artistName)];
+  const all = list.filter(r => { const h = hay(r); return toks.every(t => h.some(x => x.includes(t))); });
+  return all.length ? all : list.filter(r => { const h = hay(r); return toks.some(t => h.some(x => x.includes(t))); });
+}
+async function searchQ(q) { return rank(notAlbumOnly(await api('/search?q=' + encodeURIComponent(q)), q)); }
 const cleanT = s => String(s || '').replace(/[（(\[【].*?[）)\]】]/g, '').replace(/\s*[-–]\s*(live|remaster.*|伴奏|ktv).*$/i, '').trim();
 const zhPart = s => [...String(s || '')].filter(isZh).join('');        // "你我他的故事 The Story of Us Three" → "你我他的故事"
 const squash = s => simp(String(s || '')).replace(/[\s·・.,，。'’!?！？-]+/g, '').toLowerCase();

@@ -72,6 +72,9 @@ Made by [Clement](https://www.linkedin.com/in/clementsg).
 
 ## Changelog
 
+**1.2.0**
+- Search ignores album names: results must match the title or singer
+
 **1.1.9**
 - One-tap **Get the shortcut** link (iCloud) in Shortcut setup and the README
 
