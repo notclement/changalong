@@ -3,7 +3,7 @@ const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:a
 const source = process.argv[2] ? require('node:child_process').execFileSync('git', ['show', process.argv[2]+':app.js'], {encoding:'utf8'}) : fs.readFileSync('app.js','utf8');
 const noop = () => {}, nodes = {};
 const element = id => nodes[id] ||= {addEventListener(event,fn){this[event]=fn},focus:noop,querySelectorAll:()=>[],insertAdjacentHTML:noop};
-const ctx = vm.createContext({console:{log:noop},addEventListener:noop,location:{},innerWidth:390,
+const ctx = vm.createContext({console:{log:noop},addEventListener:noop,location:{origin:"https://sing.clement.sg",pathname:"/"},innerWidth:390,
   document:{querySelector:element,querySelectorAll:()=>[],addEventListener:noop}, URLSearchParams,DOMException,AbortController,setTimeout,clearTimeout});
 ctx.window = ctx;
 for (const f of ['pinyin-pro','t2s','s2t','catalog']) vm.runInContext(fs.readFileSync('vendor/'+f+'.js','utf8'),ctx);
@@ -12,7 +12,7 @@ ctx.reply = path => { requests.push(path); return rows };
 ctx.capture = r => opened=r;
 vm.runInContext(source.split('/* ---------- boot')[0]+
   'api=window.reply; aiVariants=aiInitials=async()=>[]; itunesFind=async()=>null; singerZh=async()=>""; toast=()=>{}; openRecord=window.capture;'+
-  'window.test={matchLocal,findByMeta,prefs,doSearch,openFromMeta,results:()=>lastResults};}',ctx);
+  'window.test={sharedMeaning:typeof sharedMeaning==="function"?sharedMeaning:null,fromShortcut,matchLocal,findByMeta,prefs,doSearch,openFromMeta,results:()=>lastResults};}',ctx);
 const {matchLocal,findByMeta,prefs,doSearch,openFromMeta,results} = ctx.test;
 const catalog=ctx.KTV_CATALOG, tally={};
 function check(group,ok,label) {
@@ -89,5 +89,26 @@ async function interactions(){
   await doSearch('找不到的歌曲');
   assert.match(nodes['#results'].innerHTML,/No lyrics/);
   assert.equal(new Set(requests).size,requests.length);
+  ctx.history = {replaceState:noop};
+  ctx.location.search = '?title=%E6%99%B4%E5%A4%A9&artist=Jay%20Chou';
+  rows = [row('晴天','周杰伦',7920568)];
+  opened = undefined;
+  requests = [];
+  await ctx.test.fromShortcut();
+  assert.equal(opened?.title,'晴天');
+  assert.equal(opened?.artist,'周杰伦');
+  assert.equal(requests.length,1);
+  assert.equal(new URLSearchParams(requests[0].split('?')[1]).get('artist_name'),'Jay Chou');
+  console.log('Shazam Shortcut title and artist passed');
+  const meaning = 'The narrator remembers childhood and longs to see a lost love again.';
+  ctx.fetch = async (url,options) => {
+    assert.equal(url,'https://changalong-meanings.clement-392.workers.dev/meaning/7920568');
+    assert.equal(options.credentials,'omit');
+    return Response.json({meaning});
+  };
+  assert.equal(await ctx.test.sharedMeaning(opened),meaning);
+  ctx.fetch = async () => new Response(null,{status:429});
+  assert.equal(await ctx.test.sharedMeaning(opened),null);
+  console.log('Shared meaning and quota fallback passed');
   console.log('Search interactions passed');
 }

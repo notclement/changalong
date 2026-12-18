@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.2';
+const VERSION = '1.3.3';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -862,7 +862,7 @@ $('#bGemSave').onclick = async () => {
 $('#bReset').onclick = () => { if (!song) return; store.set(offKey(), 0); $('#offV').textContent = '0.0 s'; toast('Offset reset'); };
 /* ---------- song info: AI write-up of what it's about, translate lyrics ---------- */
 // Set only the deployed Worker origin here. Leave empty to use the original providers.
-const MEANING_ORIGIN = '';
+const MEANING_ORIGIN = location.origin === 'https://sing.clement.sg' ? 'https://changalong-meanings.clement-392.workers.dev' : '';
 async function sharedMeaning(s) {
   if (!MEANING_ORIGIN || !/^l[1-9]\d{0,11}$/.test(s.key)) return null;
   const controller = new AbortController();

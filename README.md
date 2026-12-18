@@ -74,6 +74,9 @@ Made by [Clement](https://www.linkedin.com/in/clementsg).
 
 ## Changelog
 
+**1.3.3**
+- Opening Song Info requests a shared lyric explanation from DeepSeek through a Cloudflare Worker. Existing AI providers remain available as fallbacks. Listen and Shazam still use the same Shortcut.
+
 **1.3.2**
 - Search by full pinyin, artist aliases and either Chinese script. Short English queries also search LRCLIB.
 - Check singers and recording versions before opening lyrics. Group similar uploads and discard outdated results.

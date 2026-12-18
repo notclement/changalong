@@ -1,0 +1,16 @@
+name = "changalong-meanings"
+main = "worker.mjs"
+compatibility_date = "2026-01-01"
+workers_dev = true
+
+[vars]
+APP_ORIGIN = "https://sing.clement.sg"
+DAILY_LIMIT = "25"
+
+[[durable_objects.bindings]]
+name = "MEANINGS"
+class_name = "Meanings"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Meanings"]
