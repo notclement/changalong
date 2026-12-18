@@ -26,6 +26,7 @@ async function test(){
   openRecord(fixture);
   const s=state().song;
   verify(s);
+  assert.equal(s.tags[1],'LyricPinyin');
   assert.equal(s.dur,220);
   assert.equal(state().mode,'wait');
   nodes['#bTap'].onclick();
@@ -66,6 +67,9 @@ async function test(){
   assert.equal(state().song.dur,220);
   assert.equal(state().song.lines[1].t,8);
   assert(!state().song.canEstimate);
+  assert.equal(state().song.tags[1],'LRCLIB');
+  openRecord({...fixture,key:'a1700000000000abcdef12',lrc:'[00:01]星\n[00:08]月'});
+  assert.equal(state().song.tags[1],'AMLL');
   console.log('Timing, pause, corrections, manual mode, late responses and synced tracks passed');
 }
 if(require.main===module) test().catch(e=>{console.error(e);process.exitCode=1});

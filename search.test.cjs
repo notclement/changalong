@@ -2,7 +2,7 @@
 const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
 const source = process.argv[2] ? require('node:child_process').execFileSync('git', ['show', process.argv[2]+':app.js'], {encoding:'utf8'}) : fs.readFileSync('app.js','utf8');
 const noop = () => {}, nodes = {};
-const element = id => nodes[id] ||= {addEventListener(event,fn){this[event]=fn},focus:noop,querySelectorAll:()=>[],insertAdjacentHTML:noop};
+const element = id => nodes[id] ||= {addEventListener(event,fn){this[event]=fn},focus:noop,querySelectorAll:()=>[],insertAdjacentHTML(pos,html){if(pos==='afterbegin') this.innerHTML=html+this.innerHTML}};
 const ctx = vm.createContext({console:{log:noop},addEventListener:noop,location:{origin:"https://sing.clement.sg",pathname:"/"},innerWidth:390,
   document:{querySelector:element,querySelectorAll:()=>[],addEventListener:noop}, URLSearchParams,DOMException,AbortController,setTimeout,clearTimeout});
 ctx.window = ctx;
@@ -11,8 +11,8 @@ let rows = [], requests = [], opened;
 ctx.reply = path => { requests.push(path); return rows };
 ctx.capture = r => opened=r;
 vm.runInContext(source.split('/* ---------- boot')[0]+
-  'api=window.reply; aiVariants=aiInitials=async()=>[]; itunesFind=async()=>null; singerZh=async()=>""; toast=()=>{}; openRecord=window.capture;'+
-  'window.test={lyricLang:typeof lyricLang==="function"?lyricLang:null,alternateLanguage:typeof alternateLanguage==="function"?alternateLanguage:null,sharedMeaning:typeof sharedMeaning==="function"?sharedMeaning:null,fromShortcut,matchLocal,findByMeta,prefs,doSearch,openFromMeta,results:()=>lastResults};}',ctx);
+  'api=window.reply; aiVariants=aiInitials=async()=>[]; window.realFind=itunesFind; itunesFind=async()=>null; singerZh=async()=>""; toast=()=>{}; openRecord=window.capture;'+
+  'window.test={useApple:f=>{jsonp=f;itunesFind=window.realFind},lyricLang:typeof lyricLang==="function"?lyricLang:null,alternateLanguage:typeof alternateLanguage==="function"?alternateLanguage:null,sharedMeaning:typeof sharedMeaning==="function"?sharedMeaning:null,fromShortcut,matchLocal,findByMeta,prefs,doSearch,openFromMeta,results:()=>lastResults};}',ctx);
 const {matchLocal,findByMeta,prefs,doSearch,openFromMeta,results} = ctx.test;
 const catalog=ctx.KTV_CATALOG, tally={};
 function check(group,ok,label) {
@@ -178,5 +178,26 @@ async function interactions(){
   rows=[];
   assert.equal((await findByMeta(title,artist))[0].id,backup.id);
   console.log('Language preference, version safeguards and AMLL failover passed');
+  const localRow={...row('海闊天空','Beyond',772),duration:326,syncedLyrics:'[00:01]天空\n[00:02]海洋'};
+  rows=[{...localRow,id:771,duration:240},localRow];
+  const original={artistName:'Beyond',trackName:'Hold On To My Dream',trackTimeMillis:326000,trackId:17};
+  ctx.test.useApple(async url=>({results:[url.includes('lookup?') ? {...original,trackName:'海闊天空'} : original]}));
+  ctx.location.search='?'+new URLSearchParams({title:original.trackName,artist:'Beyond'});
+  opened=null;
+  await ctx.test.fromShortcut();
+  assert.equal(opened?.key,'l772');
+  assert.equal(opened?.title,'海闊天空');
+  assert.equal(opened?.englishTitle,original.trackName);
+  await doSearch('Hold On To My Dream Beyond');
+  assert.equal(results()[0].id,772);
+  ctx.test.useApple(async url=>({results:[url.includes('lookup?') ? {...original,trackName:'海闊天空',trackId:99} : original]}));
+  assert.equal((await findByMeta(original.trackName,'Beyond')).sure,false);
+  rows=[{...localRow,trackName:'夏至未至',artistName:'胡夏'}];
+  opened=null;
+  ctx.location.search='?'+new URLSearchParams({title:'夏至未至 (Live)',artist:'希林娜依·高'});
+  await ctx.test.fromShortcut();
+  assert.equal(opened,null);
+  assert.match(nodes['#results'].innerHTML,/No matching live recording/);
+  console.log('Verified titles, mismatched Apple IDs and live recording guards passed');
   console.log('Search interactions passed');
 }

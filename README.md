@@ -74,6 +74,11 @@ Made by [Clement](https://www.linkedin.com/in/clementsg).
 
 ## Changelog
 
+**1.3.7**
+- Show the lyric provider on the singing screen and in Song Info, including cached songs.
+- Match international titles with the same Apple track in Taiwan. Prefer Chinese titles and pinyin on stage, keep English titles in Song Info and check the recording length when selecting lyrics.
+- Flag missing live versions before offering alternate recordings.
+
 **1.3.6**
 - Prefer matching Chinese recordings over English adaptations. A language switch appears when the app finds a corresponding version. Unrelated artists sharing a title remain separate.
 - Check AMLL for synced lyrics when LRCLIB has no suitable synced match. The Worker refreshes the catalogue hourly and converts timing to enhanced LRC. Song Info links to the source. LyricPinyin retains estimated and manual timing.
