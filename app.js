@@ -1,7 +1,7 @@
-/* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
+/* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB or LyricPinyin, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.3';
+const VERSION = '1.3.4';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -162,7 +162,8 @@ const simplified = s => window.toSimplified?.(String(s ?? '')) ?? String(s ?? ''
 const traditional = s => window.toTraditional?.(s) ?? s;
 const squash = s => simplified(s).normalize('NFKC').replace(/[\s·・.,，。'’!?！？-]+/g, '').toLowerCase();
 const aliases = {jaychou:'周杰伦', jjlin:'林俊杰', easonchan:'陈奕迅', jackycheung:'张学友',
-  gem:'邓紫棋', mayday:'五月天', alin:'黄丽玲', fayewong:'王菲', andylau:'刘德华', jolintsai:'蔡依林'};
+  gem:'邓紫棋', mayday:'五月天', alin:'黄丽玲', fayewong:'王菲', andylau:'刘德华', jolintsai:'蔡依林',
+  jianqiuxu:'徐剑秋', xujianqiu:'徐剑秋', 'cy蔡承祐':'cy'};
 const alias = a => Object.hasOwn(aliases, squash(a)) ? aliases[squash(a)] : '';
 const singerParts = a => simplified(a).split(/\s*(?:&|,|，|、|\/|;|\bx\b|\bfeat\.?|\bft\.?|\band\b|(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff]))\s*/i)
   .map(p => alias(p) || squash(p)).filter(Boolean).sort();
@@ -170,7 +171,8 @@ const singerKey = a => singerParts(a).join('|');
 const sameSinger = (r, names) => !!r.artistName && names.some(n => singerKey(n) === singerKey(r.artistName));
 const zhRuns = s => (String(s || '').match(/[\u3400-\u9fff\uf900-\ufaff々〇]+/g) || []).sort((a,b) => b.length-a.length);
 const zhPart = s => zhRuns(s)[0] || '';
-const cleanT = s => String(s || '').replace(/[（(\[【]([^）)\]】]*)[）)\]】]/g, (all, tag) =>
+const cleanT = s => String(s || '').replace(/\s*(?:[-–]|[（(])\s*Netflix影集《[^》]+》(?:片尾曲|主題曲|主题曲|插曲).*$/i,'')
+  .replace(/[（(\[【]([^）)\]】]*)[）)\]】]/g, (all, tag) =>
   versionTag(tag) || /^(?:official (?:music )?video|hd|mv)$/i.test(tag.trim()) ? '' : all)
   .replace(/\s+[-–]\s*(live\b|remaster\w*|伴奏|ktv\b|remix\b).*$/i, '').trim();
 const sameSong = (r,t) => !!cleanT(t) && squash(cleanT(r.trackName)) === squash(cleanT(t));
@@ -200,7 +202,46 @@ function orderMatches(rows, title, names, duration, version = versionTag(title))
   out.matched = !!best?.safe;
   return out;
 }
+// Video titles can have a leading performer and a bilingual title inside 【…】.
+function songLabel(title, artist='') {
+  const video = title.match(/^(.{1,90}?)【([^】]+)(?:】.*)?$/);
+  if (video && zhPart(video[2])) {
+    artist ||= video[1].trim();
+    title = video[2].trim();
+  }
+  if (/^(?:飛蛾與蝴蝶|飞蛾与蝴蝶)\s*[(（]?chasing the light[)）]?$/i.test(title) ||
+      (squash(title)==='chasingthelight' && singerKey(artist)===singerKey('C.Y & ZORN'))) title='飛蛾與蝴蝶';
+  return {title,artist};
+}
+
+// The Worker returns only plain Hanzi, never executable post markup.
+async function backupLyrics(title,artist,query,onStep) {
+  const t = cleanT(title);
+  if (!MEANING_ORIGIN || !/^[\u3400-\u9fff]{2,48}$/.test(t)) return [];
+  query.check();
+  onStep?.('Checking LyricPinyin…');
+  const ctl = new AbortController(), signal = activeSearch?.signal;
+  const abort = () => ctl.abort(), timer = setTimeout(abort,10000);
+  signal?.addEventListener('abort',abort);
+  try {
+    const a = alias(artist) || simplified(artist);
+    for (const spelling of new Set([simplified(t),traditional(t)])) {
+      const params = new URLSearchParams({title:spelling});
+      if (/^[\u3400-\u9fff]{2,20}$/.test(a)) params.set('artist',a);
+      const res = await fetch(MEANING_ORIGIN+'/lyrics?'+params,{signal:ctl.signal,credentials:'omit',referrerPolicy:'no-referrer'});
+      if (!res.ok) break;
+      const rows = (await res.json()).filter(r=>/^p\d{1,20}$/.test(r.id) &&
+        sameSong(r,t) && r.plainLyrics && /^https:\/\/www\.lyricpinyin\.com\//.test(r.sourceUrl));
+      query.check();
+      if (rows.length) return rows;
+    }
+  } catch (err) { query.check(); log('LyricPinyin unavailable',err.name); }
+  finally {clearTimeout(timer);signal?.removeEventListener('abort',abort);}
+  return [];
+}
+
 async function findByMeta(title, artist, onStep, duration) {
+  ({title,artist} = songLabel(title,artist));
   const T = cleanT(title), A = (artist || '').trim(), names = A ? [A] : [];
   const pool = new Map(), query = makeSearch(), enc = encodeURIComponent;
   const add = rows => { for (const r of rows) pool.set(r.id,r); };
@@ -217,6 +258,10 @@ async function findByMeta(title, artist, onStep, duration) {
       try { add(await query(term)); }
       catch (err) { query.check(); if (!pool.size) throw err; break; }
     }
+  }
+  if (![...pool.values()].some(r=>sameSong(r,T))) {
+    add(await backupLyrics(title,A,query,onStep));
+    query.check();
   }
   if (A && !translated && ![...A].some(isZh) && !ordered().matched) {
     onStep?.('Checking the singer’s Chinese name…');
@@ -298,6 +343,7 @@ function show(view) {
 }
 function resultRow(r, extra) {
   const synced = !!r.syncedLyrics;
+  if (r.sourceUrl && !extra) extra = 'LyricPinyin · Lyrics only';
   return '<button class="res" data-id="' + esc(r.id) + '"><span class="art" data-t="' + esc(r.trackName || '') + '" data-a="' + esc(r.artistName || '') + '">' + esc(simp((r.trackName || '?').trim().charAt(0))) + '</span><span class="rm"><div class="t">' + esc(simp(r.trackName)) + '</div>' + tpRow(r.trackName) + '<div class="a">' + esc(withPy(r.artistName)) + (r.albumName ? ' · ' + esc(r.albumName) : '') + (r.duration ? ' · ' + fmt(r.duration) : '') + '</div></span><span class="badges"><span class="badge">' + (extra || (synced ? (/<\d+:\d+/.test(r.syncedLyrics) ? 'Word synced' : 'Synced') : 'Lyrics only')) + '</span>' + [versionTag(r.trackName + ' ' + (r.albumName || '')), DUET_RX.test(r.syncedLyrics || r.plainLyrics || '') ? 'Duet' : ''].filter(Boolean).map(t => '<span class="badge">' + t + '</span>').join('') + '</span></button>';
 }
 // Collapse identical-looking uploads here. Keep all IDs for Song Info.
@@ -431,12 +477,17 @@ async function openFromMeta(e) {
       if (list.length) $('#results').insertAdjacentHTML('afterbegin','<p class="msg">Select the correct recording.</p>');
       return;
     }
-    const rec = recFromLrclib(list[0]);
+    const rec = recordFromTrack(list[0]);
     if (e.yue && store.get('yue.' + rec.key, null) == null) store.set('yue.' + rec.key, true);
     return openRecord(rec, list);
   } catch (err) { if (seq === searchSeq) toast('Couldn’t reach the lyrics server'); }
 }
 function searchTerms(q, local) {
+  const label = songLabel(q);
+  if (label.title !== q) {
+    const title = cleanT(label.title);
+    return {title,artist:label.artist,terms:[...new Set([title,simplified(title),traditional(title)])]};
+  }
   const text = cleanT(q), latin = squash(text), artistOnly = alias(text);
   const pinyin = local.find(e => e.full && e.full === latin);
   // Check both word orders before falling back to the longest Chinese run.
@@ -451,6 +502,7 @@ function searchTerms(q, local) {
   const title = exact?.title || (split > 0 ? parts.slice(split).join(' ') : pinyin?.title || part || text);
   const artist = exact ? '' : split > 0 ? parts.slice(0,split).join(' ') : part ? text.replace(part,' ').trim() : '';
   const terms = [q];
+  if (latin==='chasingthelight') terms.push('飛蛾與蝴蝶');
   if (artistOnly) terms.push(artistOnly);
   if (artist) terms.push(title+' '+(alias(artist)||artist));
   if (!artistOnly) terms.push(title);
@@ -481,6 +533,10 @@ async function doSearch(q) {
       }
     }
     if (seq !== searchSeq) return;
+    if (![...pool.values()].some(r=>sameSong(r,title)) && !local.some(e=>e.artistKey===singerKey(q))) {
+      for (const r of await backupLyrics(title,artist,query,message)) pool.set(r.id,r);
+      if (seq !== searchSeq) return;
+    }
     let list = orderMatches([...pool.values()],title,names,null,version);
     if (!list.length && !local.length) {
       if (/^[a-z]{2,10}$/.test(ini) && !/\s/.test(q) && !alias(q)) {
@@ -553,7 +609,7 @@ const tagCls = t => /^(Word synced|Synced)$/.test(t) ? ' t-sync' : t === 'Lyrics
 const tagHtml = list => list.filter(Boolean).map(t => '<span class="tag' + tagCls(t) + '">' + esc(t) + '</span>').join(' ');
 
 /* ---------- load a song ---------- */
-function keyOf(r) { return 'l' + r.id; }
+function keyOf(r) { return r.sourceUrl ? r.id : 'l' + r.id; }
 function cacheSong(rec) { store.set('song.' + rec.key, rec); }
 function rememberHistory(rec) {
   localIdx = null;
@@ -562,8 +618,9 @@ function rememberHistory(rec) {
   const keep = new Set(h.slice(0, 40).map(x => x.key));
   try { for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k && k.startsWith('pk.song.') && !keep.has(k.slice(8))) localStorage.removeItem(k); } } catch (e) {}
 }
-function recFromLrclib(r) {
-  return { key: keyOf(r), title: r.trackName, artist: r.artistName, album: r.albumName, dur: r.duration || 0, lrc: r.syncedLyrics || r.plainLyrics || '' };
+function recordFromTrack(r) {
+  return { key:keyOf(r), title:r.trackName, artist:r.artistName, album:r.albumName, dur:r.duration || 0,
+    lrc:r.syncedLyrics || r.plainLyrics || '', sourceUrl:r.sourceUrl };
 }
 function openRecord(rec, alts) {
   log('open', rec.key, rec.title, rec.artist);
@@ -613,6 +670,7 @@ function openRecord(rec, alts) {
   const syncTag = !song.timed ? 'Lyrics only' : song.wordSync ? 'Word synced' : 'Synced';
   setLine($('#sA'), esc(artistLine(song.artist)));
   const tags = [lang === 'zh' ? (song.yue ? 'Cantonese' : '') : LANG_TAG[lang], syncTag, song.duet ? 'Duet' : '', versionTag(song.title + ' ' + (song.album || '')), song.toSimp ? '繁→简' : ''];
+  if (song.sourceUrl) tags.push('LyricPinyin');
   song.tags = tags;
   $('#sG').innerHTML = tags.filter(Boolean).map(t => '<span class="' + tagCls(t).trim() + '">' + esc(t) + '</span>').join('');
   setLine($('#sP'), esc(titleReading(song.title, lang)));
@@ -864,11 +922,12 @@ $('#bReset').onclick = () => { if (!song) return; store.set(offKey(), 0); $('#of
 // Set only the deployed Worker origin here. Leave empty to use the original providers.
 const MEANING_ORIGIN = location.origin === 'https://sing.clement.sg' ? 'https://changalong-meanings.clement-392.workers.dev' : '';
 async function sharedMeaning(s) {
-  if (!MEANING_ORIGIN || !/^l[1-9]\d{0,11}$/.test(s.key)) return null;
+  if (!MEANING_ORIGIN || !/^(?:l[1-9]\d{0,11}|p\d{1,20})$/.test(s.key)) return null;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
-    const response = await fetch(MEANING_ORIGIN+'/meaning/'+s.key.slice(1), {
+    const id = s.key.startsWith('p') ? s.key : s.key.slice(1);
+    const response = await fetch(MEANING_ORIGIN+'/meaning/'+id, {
       signal:controller.signal, credentials:'omit', referrerPolicy:'no-referrer'
     });
     if (!response.ok) return null;
@@ -1040,6 +1099,10 @@ function openSongInfo() {
   const ia = $('#iArt'); ia.hidden = true; ia.removeAttribute('src');
   itunesFind(song.title, song.artist).then(v => { if (v && v.art) { ia.onload = () => { ia.hidden = false; }; ia.src = v.art; } });
   $('#iTags').innerHTML = tagHtml(song.tags || []);
+  const source = $('#lyricSource');
+  source.hidden = !song.sourceUrl;
+  if (song.sourceUrl) source.href = song.sourceUrl;
+  else source.removeAttribute('href');
   const lyr = song.lines.filter(l => !l.credit).map(l => l.text).join('\n').slice(0, 4500);
   $('#aTrans').href = 'https://translate.google.com/?sl=auto&tl=en&op=translate&text=' + encodeURIComponent(lyr);
   const alts = song.alts && song.alts.length > 1 ? song.alts : null;
@@ -1048,7 +1111,7 @@ function openSongInfo() {
   loadAbout(song);
 }
 $('#bSong').onclick = openSongInfo;
-$('#verList').onclick = e => { const b = e.target.closest('.res'); if (!b) return; const r = song.alts.find(x => String(x.id) === b.dataset.id); closeAll(); if (r) openRecord(recFromLrclib(r), song.alts); };
+$('#verList').onclick = e => { const b = e.target.closest('.res'); if (!b) return; const r = song.alts.find(x => String(x.id) === b.dataset.id); closeAll(); if (r) openRecord(recordFromTrack(r), song.alts); };
 const howUrl = APP_URL + '?title=';
 const aiPrompt = 'Create a shortcut named "ChangAlong" that does this:\n'
   + '1. Use the Recognize Music (Shazam) action to identify the song playing around me.\n'
@@ -1081,7 +1144,7 @@ $('#results').onclick = e => {
   const r = lastResults.find(x => String(x.id) === b.dataset.id);
   if (r) {
     cancelSearch();
-    openRecord(recFromLrclib(r), lastResults.filter(x => sameSong(x,r.trackName)));
+    openRecord(recordFromTrack(r), lastResults.filter(x => sameSong(x,r.trackName)));
   }
 };
 $('#lists').onclick = e => {
@@ -1136,7 +1199,7 @@ async function loadShortcutSong(title, artist, q) {
       $('#results').insertAdjacentHTML('afterbegin', '<p class="msg">Select the correct recording for “' + esc(title) + '”.</p>');
       return true;
     }
-    openRecord(recFromLrclib(list[0]), list);
+    openRecord(recordFromTrack(list[0]), list);
     toast((list.ai ? 'Closest match: ' : 'Found ') + list[0].trackName);
   } catch (e) { if (seq === searchSeq) $('#results').innerHTML = '<p class="msg">Couldn’t reach the lyrics server. Check your connection, then search below.</p>'; }
   return true;

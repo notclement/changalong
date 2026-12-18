@@ -1,5 +1,5 @@
 /* Popular KTV songs, so search can find them by pinyin initials (nnmat → 你那么爱她) or part of a title.
-   Format: [title, artist, 'y' if sung in Cantonese]. Titles and artists only; lyrics always come from LRCLIB. */
+   Format: [title, artist, 'y' if sung in Cantonese]. Titles and artists only; lyrics are fetched separately. */
 window.KTV_CATALOG = [
 ["晴天", "周杰伦"],
 ["七里香", "周杰伦"],
@@ -1694,5 +1694,7 @@ window.KTV_CATALOG = [
 ["私奔", "郑钧"],
 ["商品社会", "郑钧"],
 ["苍天在上", "郑钧"],
-["矜持", "王菲"]
+["矜持", "王菲"],
+["我的世界可以没有你", "徐剑秋"],
+["飛蛾與蝴蝶", "C.Y 蔡承祐 & ZORN"]
 ];

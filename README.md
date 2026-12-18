@@ -74,6 +74,10 @@ Made by [Clement](https://www.linkedin.com/in/clementsg).
 
 ## Changelog
 
+**1.3.4**
+- When LRCLIB has no matching Chinese title, ChàngAlong checks [LyricPinyin](https://www.lyricpinyin.com/) for an exact match. Tap Next to advance through untimed lyrics. Song Info links to the original page.
+- Recognise the bilingual title and Shazam artist names for 飛蛾與蝴蝶 (Chasing the Light).
+
 **1.3.3**
 - Opening Song Info requests a shared lyric explanation from DeepSeek through a Cloudflare Worker. Existing AI providers remain available as fallbacks. Listen and Shazam still use the same Shortcut.
 

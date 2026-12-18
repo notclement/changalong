@@ -1,6 +1,8 @@
 # Shared song meanings
 
-The GitHub Pages app runs without this optional Worker. It sends only the LRCLIB track ID to the Worker when Song Info opens. The Worker fetches the track, removes repeated lines, and asks DeepSeek to interpret the lyrics. Songs over 6,000 unique characters use the beginning and ending.
+The GitHub Pages app runs without this optional Worker. It sends only the provider track ID to the Worker when Song Info opens. The Worker fetches the track, removes repeated lines, and asks DeepSeek to interpret the lyrics. Songs over 6,000 unique characters use the beginning and ending.
+
+The /lyrics route searches the public LyricPinyin Blogger feed for a Chinese title and optional singer. The Worker reads up to three matching posts, discards markup, and returns plain lyrics and attribution. These searches do not call DeepSeek. LyricPinyin post IDs use a p prefix to keep them separate from LRCLIB IDs.
 
 ## Configuration
 

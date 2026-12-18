@@ -110,5 +110,31 @@ async function interactions(){
   ctx.fetch = async () => new Response(null,{status:429});
   assert.equal(await ctx.test.sharedMeaning(opened),null);
   console.log('Shared meaning and quota fallback passed');
+  const title='我的世界可以没有你', artist='徐剑秋';
+  const backup={id:'p957539441938323334',trackName:title,artistName:artist,plainLyrics:'第一行\n第二行',
+    sourceUrl:'https://www.lyricpinyin.com/2025/09/test.html'};
+  let fallback=0;
+  ctx.fetch=async url=>{fallback++;return Response.json([backup])};
+  rows=[];
+  await doSearch(title);
+  assert.equal(results()[0]?.id,backup.id);
+  ctx.location.search='?'+new URLSearchParams({title,artist:'Jianqiu Xu'});
+  opened=undefined;
+  await ctx.test.fromShortcut();
+  assert.equal(opened?.key,backup.id);
+  assert.equal(opened?.lrc,backup.plainLyrics);
+  assert.equal(opened?.sourceUrl,backup.sourceUrl);
+  await openFromMeta({title,artist:'其他歌手'});
+  assert.match(nodes['#results'].innerHTML,/LyricPinyin/);
+  assert.equal(fallback,3);
+  const duet=row('飛蛾與蝴蝶 - Netflix影集《如果我不曾見過太陽》片尾曲_晝夜版','C.Y 蔡承祐, ZORN',36462298);
+  rows=[duet];
+  await doSearch('C.Y 蔡承祐 X Zorn【飛蛾與蝴蝶 Chasing the Light');
+  assert.equal(results()[0]?.id,duet.id);
+  ctx.location.search='?'+new URLSearchParams({title:'Chasing the Light',artist:'C.Y & ZORN'});
+  await ctx.test.fromShortcut();
+  assert.equal(opened?.key,'l36462298');
+  assert.equal(fallback,3);
+  console.log('LyricPinyin and synced duet checks passed');
   console.log('Search interactions passed');
 }
