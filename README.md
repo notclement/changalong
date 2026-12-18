@@ -54,7 +54,7 @@ No AI builder? Add these actions by hand: Recognize Music → URL Encode (Shazam
 
 ## Built with
 
-[LRCLIB](https://lrclib.net) (lyrics) · iTunes Search API (album art) · [pinyin-pro](https://github.com/zh-lx/pinyin-pro) · [to-jyutping](https://github.com/CanCLID/to-jyutping) · [OpenCC](https://github.com/BYVoid/OpenCC) dictionaries · [Pollinations](https://pollinations.ai) / Gemini / [Puter](https://puter.com) (AI) · GitHub Pages
+[LRCLIB](https://lrclib.net), [AMLL](https://github.com/amll-dev/amll-ttml-db) and [LyricPinyin](https://www.lyricpinyin.com/) (lyrics) · iTunes Search API (album art) · [pinyin-pro](https://github.com/zh-lx/pinyin-pro) · [to-jyutping](https://github.com/CanCLID/to-jyutping) · [OpenCC](https://github.com/BYVoid/OpenCC) dictionaries · [Pollinations](https://pollinations.ai) / Gemini / [Puter](https://puter.com) (AI) · GitHub Pages
 
 Free, no account. Your fixes and recent songs stay on your phone.
 
@@ -73,6 +73,10 @@ Tested on iPhone 17 Pro Max only, in Safari and Chrome. Listen opens songs in yo
 Made by [Clement](https://www.linkedin.com/in/clementsg).
 
 ## Changelog
+
+**1.3.6**
+- Prefer matching Chinese recordings over English adaptations. A language switch appears when the app finds a corresponding version. Unrelated artists sharing a title remain separate.
+- Check AMLL for synced lyrics when LRCLIB has no suitable synced match. The Worker refreshes the catalogue hourly and converts timing to enhanced LRC. Song Info links to the source. LyricPinyin retains estimated and manual timing.
 
 **1.3.5**
 - LyricPinyin auto-scroll estimates line timing from the lyrics and the recording length when available. Tap the line being sung to start or correct drift. Choose Manual in Settings to use Next again. The choice is saved per song.

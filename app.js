@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB or LyricPinyin, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.5';
+const VERSION = '1.3.6';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -18,7 +18,7 @@ function detectLang(t) {
   }
   if (kana >= 3 || (kana && kana * 4 >= han)) return 'ja';
   if (hangul && hangul >= han) return 'ko';
-  if (han >= 8 || (han && han >= letters * 0.25)) return 'zh';
+  if (han && han >= letters * 0.25) return 'zh';
   return letters ? 'other' : 'zh';
 }
 const LANG_TAG = { ja: 'Japanese', ko: 'Korean · romanised', other: 'No pinyin' };
@@ -144,18 +144,25 @@ function cancelSearch() {
 // Keep request reuse scoped to one search. Never retain a library of lyrics in memory.
 function makeSearch() {
   const seq = searchSeq, memo = new Map();
+  let failed=false;
   function check() { if (seq !== searchSeq) throw new DOMException('Superseded','AbortError'); }
   async function raw(path) {
     check();
+    if (failed) return [];
     if (!memo.has(path)) memo.set(path, api(path));
-    const rows = await memo.get(path);
+    const rows = await Promise.resolve(memo.get(path)).catch(err=>{
+      check();
+      failed=true;
+      log('LRCLIB unavailable',err.name);
+      return [];
+    });
     check();
     return rows || [];
   }
   async function query(q) {
     return rank(notAlbumOnly(await raw('/search?q='+encodeURIComponent(q)), q));
   }
-  return Object.assign(query,{raw,check});
+  return Object.assign(query,{raw,check,failed:()=>failed});
 }
 // Keep matching independent of the user's display script.
 const simplified = s => window.toSimplified?.(String(s ?? '')) ?? String(s ?? '');
@@ -171,7 +178,66 @@ const singerKey = a => singerParts(a).join('|');
 const sameSinger = (r, names) => !!r.artistName && names.some(n => singerKey(n) === singerKey(r.artistName));
 const zhRuns = s => (String(s || '').match(/[\u3400-\u9fff\uf900-\ufaff々〇]+/g) || []).sort((a,b) => b.length-a.length);
 const zhPart = s => zhRuns(s)[0] || '';
-const cleanT = s => String(s || '').replace(/\s*(?:[-–]|[（(])\s*Netflix影集《[^》]+》(?:片尾曲|主題曲|主题曲|插曲).*$/i,'')
+// Keep language labels separate from recording variants such as live and remix.
+const languageLabel = /(?:\s*[-–—]\s*|\s*[(（\[【])\s*(english|eng|mandarin|chinese|cantonese|英[文语語]|中文|國語|国语|普通话|普通話|粤语|粵語)\s*(?:vers?(?:ion)?\.?|版)?\s*[)）\]】]?\s*$/i;
+function edition(t) {
+  const tag=String(t||'').match(languageLabel)?.[1];
+  if (!tag) return '';
+  return /^(eng|英)/i.test(tag) ? 'English' : /^(cant|粤|粵)/i.test(tag) ? 'Cantonese' : 'Mandarin';
+}
+function lyricLang(r) {
+  return detectLang((r.syncedLyrics || r.plainLyrics || '').replace(/\[[^\]]*\]|<[^>]*>/g,''));
+}
+// Bilingual catalogue titles link a local name with its international title.
+function bilingualTitle(t) {
+  const m=cleanT(t).match(/^(.+?)\s*[（(]([^()（）]+)[）)]$/);
+  if (!m) return null;
+  const parts=m.slice(1).map(x=>x.trim());
+  const chinese=parts.find(x=>/^[\u3400-\u9fff\s]+$/.test(x));
+  const latin=parts.find(x=>/[a-z]/i.test(x) && !zhPart(x));
+  return chinese && latin ? {chinese,latin} : null;
+}
+function sameFamily(a,b) {
+  if (sameSong({trackName:a},b)) return true;
+  const x=bilingualTitle(a), y=bilingualTitle(b);
+  if (x && y) return squash(x.chinese)===squash(y.chinese) && squash(x.latin)===squash(y.latin);
+  return !!(x || y) && Object.values(x||y).some(s=>squash(s)===squash(cleanT(x?b:a)));
+}
+// A shared title alone is never enough to replace an artist. For a labelled
+// English adaptation, require a bilingual release, a matching length and a
+// unique original artist. Always retain the exact English cut for switching.
+function preferChinese(list,title,names) {
+  const first=list[0];
+  if (!first || !first.duration || !sameSong(first,title) || !sameSinger(first,names) ||
+      edition(first.trackName)!=='English' || lyricLang(first)!=='other' || versionTag(title) ||
+      versionTag(first.trackName+' '+(first.albumName||''))) return list;
+  // Some recognition services omit the edition from the title. Only infer
+  // it when the recognised singer has a single matching English recording.
+  const implicit=!edition(title) && list.filter(r=>sameSong(r,title) && sameSinger(r,names)).length===1;
+  if (!implicit && !(edition(title)==='English' && list.sure)) return list;
+  const good=list.filter(r=>r.syncedLyrics && lyricLang(r)==='zh' && !versionTag(r.trackName+' '+(r.albumName||'')) &&
+    edition(r.trackName)!=='English' && edition(r.trackName)!=='Cantonese' && sameFamily(r.trackName,title) &&
+    Math.abs(r.duration-first.duration)<=3);
+  const sameArtist=good.filter(r=>sameSinger(r,names));
+  const linked=sameArtist.length ? sameArtist : good.filter(r=>bilingualTitle(r.trackName));
+  const artists=new Set(linked.map(r=>singerKey(r.artistName).replace(/[\u3400-\u9fff]+$/u,'') || singerKey(r.artistName)));
+  if (linked.length && artists.size===1) {
+    const pick=linked.sort((a,b)=>Math.abs(a.duration-first.duration)-Math.abs(b.duration-first.duration))[0];
+    list.splice(list.indexOf(pick),1);
+    list.unshift(pick);
+    list.sure=true;
+  }
+  return list;
+}
+function alternateLanguage(s) {
+  if (!s.alts) return null;
+  return s.alts.find(r=>keyOf(r)!==s.key && sameFamily(s.title,r.trackName) &&
+    (sameSinger(r,[s.artist]) || (Math.abs(s.dur-r.duration)<=3 &&
+      bilingualTitle(s.lang==='zh'?s.title:r.trackName))) &&
+    (s.lang==='zh' ? lyricLang(r)==='other' && (edition(r.trackName)==='English' || sameSinger(r,[s.artist])) :
+      s.lang==='other' && lyricLang(r)==='zh'));
+}
+const cleanT = s => String(s || '').replace(languageLabel,'').replace(/\s*(?:[-–]|[（(])\s*Netflix影集《[^》]+》(?:片尾曲|主題曲|主题曲|插曲).*$/i,'')
   .replace(/[（(\[【]([^）)\]】]*)[）)\]】]/g, (all, tag) =>
   versionTag(tag) || /^(?:official (?:music )?video|hd|mv)$/i.test(tag.trim()) ? '' : all)
   .replace(/\s+[-–]\s*(live\b|remaster\w*|伴奏|ktv\b|remix\b).*$/i, '').trim();
@@ -186,9 +252,13 @@ function orderMatches(rows, title, names, duration, version = versionTag(title))
     const ver = versionTag(r.trackName + ' ' + (r.albumName || ''));
     const delta = duration && r.duration ? Math.abs(duration-r.duration) : null;
     const partial = target && squash(r.trackName).includes(target);
-    const score = (exact ? 45 : partial ? 18 : 0) + (singer ? 35 : 0) + (version === ver ? 10 : 0)
+    const requested=edition(title), actual=edition(r.trackName);
+    const compatible = requested===actual || (!requested && actual==='Mandarin') ||
+      (requested==='Mandarin' && !actual && lyricLang(r)==='zh');
+    const preference = !requested && exact && lyricLang(r)==='zh' ? 7 : 0;
+    const score = preference - (compatible ? 0 : 18) + (exact ? 45 : partial ? 18 : 0) + (singer ? 35 : 0) + (version === ver ? 10 : 0)
       + (delta != null && delta <= 3 ? 5 : 0) + (r.syncedLyrics ? 5 : 0);
-    return {r, score, safe: exact && singer && version === ver && (delta == null || delta <= 3)};
+    return {r, score, safe: compatible && exact && singer && version === ver && (delta == null || delta <= 3)};
   }).sort((a,b) => b.score-a.score);
   // A catalogue can have many uploads of the same cut and a few short clips.
   // Only break a score tie when a clear majority agrees on the duration.
@@ -196,9 +266,22 @@ function orderMatches(rows, title, names, duration, version = versionTag(title))
   const close = (a,b) => a.duration && b.duration && Math.abs(a.duration-b.duration) <= 3;
   for (const x of tied) x.support = tied.filter(y => close(x.r,y.r)).length;
   tied.sort((a,b) => b.support-a.support);
+  // Bilingual uploads of the same singer and cut can settle a duration tie.
+  let consensus = tied.length===1 || tied[0]?.support>tied.length/2;
+  if (tied.length>1 && !consensus) {
+    const evidence=rows.filter(r=>sameSinger(r,names) && r.syncedLyrics && bilingualTitle(r.trackName) &&
+      sameFamily(r.trackName,title) && !sameSong(r,title) && edition(r.trackName)===edition(title) &&
+      versionTag(r.trackName+' '+(r.albumName||''))===version);
+    const supported=tied.filter(x=>evidence.filter(r=>close(x.r,r)).length>=2);
+    if (supported.length===1) {
+      tied.splice(tied.indexOf(supported[0]),1);
+      tied.unshift(supported[0]);
+      consensus=true;
+    }
+  }
   const best = tied[0];
   const out = [...tied,...scored.slice(tied.length)].map(x=>x.r);
-  out.sure = !!best && best.safe && best.score >= 90 && (tied.length === 1 || best.support > tied.length/2);
+  out.sure = !!best && best.safe && best.score >= 90 && consensus;
   out.matched = !!best?.safe;
   return out;
 }
@@ -214,6 +297,36 @@ function songLabel(title, artist='') {
   return {title,artist};
 }
 
+async function amllLyrics(title,artist,query,onStep) {
+  if (!MEANING_ORIGIN || !title || title.length>120) return [];
+  query.check();
+  onStep?.('Checking AMLL for synced lyrics…');
+  const ctl=new AbortController(), signal=activeSearch?.signal;
+  const abort=()=>ctl.abort(), timer=setTimeout(abort,5500);
+  signal?.addEventListener('abort',abort);
+  try {
+    const params=new URLSearchParams();
+    for (const t of new Set([title,simplified(title),traditional(title)])) params.append('title',t);
+    if (artist) params.set('artist',alias(artist)||artist);
+    const res=await fetch(MEANING_ORIGIN+'/amll?'+params,{signal:ctl.signal,credentials:'omit',referrerPolicy:'no-referrer'});
+    if (!res.ok) return [];
+    return (await res.json()).filter(r=>/^a\d{13}[a-f0-9]{8}$/.test(r.id) &&
+      squash(r.trackName)===squash(title) && r.syncedLyrics && /^https:\/\/github\.com\/amll-dev\/amll-ttml-db\/blob\/main\/raw-lyrics\//.test(r.sourceUrl));
+  } catch (err) { query.check(); log('AMLL unavailable',err.name); return []; }
+  finally { clearTimeout(timer); signal?.removeEventListener('abort',abort); query.check(); }
+}
+
+async function supplement(pool,title,artist,names,query,onStep) {
+  const relevant=r=>sameSong(r,title) && (!artist || sameSinger(r,names)) &&
+    versionTag(r.trackName+' '+(r.albumName||''))===versionTag(title) &&
+    (edition(r.trackName)===edition(title) || (!edition(title) && edition(r.trackName)==='Mandarin'));
+  const matches=()=>[...pool.values()].filter(relevant);
+  if (matches().some(r=>r.syncedLyrics)) return;
+  if (edition(title)==='English' && [...pool.values()].some(r=>sameFamily(r.trackName,title) && r.syncedLyrics && lyricLang(r)==='zh')) return;
+  for (const r of await amllLyrics(title,artist,query,onStep)) pool.set(r.id,r);
+  if (matches().length || versionTag(title) || edition(title)) return;
+  for (const r of await backupLyrics(title,artist,query,onStep)) pool.set(r.id,r);
+}
 // The Worker returns only plain Hanzi, never executable post markup.
 async function backupLyrics(title,artist,query,onStep) {
   const t = cleanT(title);
@@ -259,10 +372,14 @@ async function findByMeta(title, artist, onStep, duration) {
       catch (err) { query.check(); if (!pool.size) throw err; break; }
     }
   }
-  if (![...pool.values()].some(r=>sameSong(r,T))) {
-    add(await backupLyrics(title,A,query,onStep));
-    query.check();
+  const initial=ordered();
+  const checkLanguage=edition(title)==='English' || (!edition(title) && initial.matched &&
+    ![...T].some(isZh) && lyricLang(initial[0])==='other');
+  if (checkLanguage && T && !versionTag(title)) {
+    try { add(await query(T)); } catch { query.check(); }
   }
+  await supplement(pool,title,A,names,query,onStep);
+  query.check();
   if (A && !translated && ![...A].some(isZh) && !ordered().matched) {
     onStep?.('Checking the singer’s Chinese name…');
     const it = await itunesFind(T,A);
@@ -274,7 +391,8 @@ async function findByMeta(title, artist, onStep, duration) {
     const zh = it?.zhArtist || (!pool.size && await singerZh(A,T));
     if (zh && !ordered().sure) add(await query(T+' '+zh));
   }
-  if (pool.size) return ordered();
+  if (pool.size) return duration ? ordered() : preferChinese(ordered(),title,names);
+  if (query.failed()) throw Error('Lyrics providers unavailable');
   const other = await findVariants(T,A,onStep,query);
   other.sure = false;
   return other;
@@ -345,6 +463,8 @@ const manualChoices = new Map();
 const prefersManual = key => manualChoices.get(key) ?? store.get('manual.'+key,false);
 function resultRow(r, extra) {
   const synced = !!r.syncedLyrics;
+  if (!extra && r.sourceUrl && r.syncedLyrics) extra=/<\d+:\d+/.test(r.syncedLyrics)?'AMLL · Word synced':'AMLL · Synced';
+  if (!extra && edition(r.trackName)) extra=edition(r.trackName)+' · '+(synced?'Synced':'Lyrics only');
   if (r.sourceUrl && !extra) extra = 'LyricPinyin · ' + (prefersManual(r.id) ? 'Manual' : 'Estimated');
   return '<button class="res" data-id="' + esc(r.id) + '"><span class="art" data-t="' + esc(r.trackName || '') + '" data-a="' + esc(r.artistName || '') + '">' + esc(simp((r.trackName || '?').trim().charAt(0))) + '</span><span class="rm"><div class="t">' + esc(simp(r.trackName)) + '</div>' + tpRow(r.trackName) + '<div class="a">' + esc(withPy(r.artistName)) + (r.albumName ? ' · ' + esc(r.albumName) : '') + (r.duration ? ' · ' + fmt(r.duration) : '') + '</div></span><span class="badges"><span class="badge">' + (extra || (synced ? (/<\d+:\d+/.test(r.syncedLyrics) ? 'Word synced' : 'Synced') : 'Lyrics only')) + '</span>' + [versionTag(r.trackName + ' ' + (r.albumName || '')), DUET_RX.test(r.syncedLyrics || r.plainLyrics || '') ? 'Duet' : ''].filter(Boolean).map(t => '<span class="badge">' + t + '</span>').join('') + '</span></button>';
 }
@@ -405,7 +525,7 @@ async function itunesFind(title, artist) {
   return applePending.get(k);
 }
 async function appleTrack(title,artist,k) {
-  const pick = rs => rs.find(r => sameSong(r,title) && versionTag(r.trackName)===versionTag(title)
+  const pick = rs => rs.find(r => sameSong(r,title) && versionTag(r.trackName)===versionTag(title) && edition(r.trackName)===edition(title)
     && (!artist || sameSinger(r,[artist])));
   const term = (simplified(title) + ' ' + (artist || '')).trim();
   const country = [...String(artist || title)].some(isZh) ? 'TW' : 'SG';
@@ -502,6 +622,7 @@ function searchTerms(q, local) {
     const title = cleanT(label.title);
     return {title,artist:label.artist,terms:[...new Set([title,simplified(title),traditional(title)])]};
   }
+  if (bilingualTitle(q)) return {title:q,artist:'',terms:[q,...Object.values(bilingualTitle(q))]};
   const text = cleanT(q), latin = squash(text), artistOnly = alias(text);
   const pinyin = local.find(e => e.full && e.full === latin);
   // Check both word orders before falling back to the longest Chinese run.
@@ -547,12 +668,13 @@ async function doSearch(q) {
       }
     }
     if (seq !== searchSeq) return;
-    if (![...pool.values()].some(r=>sameSong(r,title)) && !local.some(e=>e.artistKey===singerKey(q))) {
-      for (const r of await backupLyrics(title,artist,query,message)) pool.set(r.id,r);
+    if (!local.some(e=>e.artistKey===singerKey(q))) {
+      await supplement(pool,version || edition(q) ? q : title,artist,names,query,message);
       if (seq !== searchSeq) return;
     }
     let list = orderMatches([...pool.values()],title,names,null,version);
     if (!list.length && !local.length) {
+      if (query.failed()) throw Error('Lyrics providers unavailable');
       if (/^[a-z]{2,10}$/.test(ini) && !/\s/.test(q) && !alias(q)) {
         message('Checking pinyin initials…');
         const guesses = await aiInitials(ini);
@@ -764,7 +886,11 @@ function openRecord(rec, alts) {
   const syncTag = song.estimated ? 'Estimated' : !song.timed ? 'Lyrics only' : song.wordSync ? 'Word synced' : 'Synced';
   setLine($('#sA'), esc(artistLine(song.artist)));
   const tags = [lang === 'zh' ? (song.yue ? 'Cantonese' : '') : LANG_TAG[lang], syncTag, song.duet ? 'Duet' : '', versionTag(song.title + ' ' + (song.album || '')), song.toSimp ? '繁→简' : ''];
-  if (song.sourceUrl) tags.push('LyricPinyin');
+  if (edition(song.title)) tags.push(edition(song.title));
+  if (song.sourceUrl) tags.push(song.key.startsWith('a')?'AMLL':'LyricPinyin');
+  const other=alternateLanguage(song);
+  $('#bLanguage').hidden=!other;
+  $('#bLanguage').textContent=other ? 'Switch to '+(song.lang==='zh'?'English':'Chinese')+' · '+other.artistName : '';
   song.tags = tags;
   $('#sG').innerHTML = tags.filter(Boolean).map(t => '<span class="' + tagCls(t).trim() + '">' + esc(t) + '</span>').join('');
   setLine($('#sP'), esc(titleReading(song.title, lang)));
@@ -1057,11 +1183,11 @@ $('#bReset').onclick = () => { if (!song) return; store.set(offKey(), 0); $('#of
 // Set only the deployed Worker origin here. Leave empty to use the original providers.
 const MEANING_ORIGIN = location.origin === 'https://sing.clement.sg' ? 'https://changalong-meanings.clement-392.workers.dev' : '';
 async function sharedMeaning(s) {
-  if (!MEANING_ORIGIN || !/^(?:l[1-9]\d{0,11}|p\d{1,20})$/.test(s.key)) return null;
+  if (!MEANING_ORIGIN || !/^(?:l[1-9]\d{0,11}|p\d{1,20}|a\d{13}[a-f0-9]{8})$/.test(s.key)) return null;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
-    const id = s.key.startsWith('p') ? s.key : s.key.slice(1);
+    const id = s.key.startsWith('l') ? s.key.slice(1) : s.key;
     const response = await fetch(MEANING_ORIGIN+'/meaning/'+id, {
       signal:controller.signal, credentials:'omit', referrerPolicy:'no-referrer'
     });
@@ -1236,7 +1362,10 @@ function openSongInfo() {
   $('#iTags').innerHTML = tagHtml(song.tags || []);
   const source = $('#lyricSource');
   source.hidden = !song.sourceUrl;
-  if (song.sourceUrl) source.href = song.sourceUrl;
+  if (song.sourceUrl) {
+    source.href = song.sourceUrl;
+    source.textContent = 'Lyrics from '+(song.key.startsWith('a')?'AMLL':'LyricPinyin')+' ↗';
+  }
   else source.removeAttribute('href');
   const lyr = song.lines.filter(l => !l.credit).map(l => l.text).join('\n').slice(0, 4500);
   $('#aTrans').href = 'https://translate.google.com/?sl=auto&tl=en&op=translate&text=' + encodeURIComponent(lyr);
@@ -1245,6 +1374,10 @@ function openSongInfo() {
   open('#shVer'); $('#shVer').scrollTop = 0;
   loadAbout(song);
 }
+$('#bLanguage').onclick = () => {
+  const other=song && alternateLanguage(song);
+  if (other) openRecord(recordFromTrack(other),song.alts);
+};
 $('#bSong').onclick = openSongInfo;
 $('#verList').onclick = e => { const b = e.target.closest('.res'); if (!b) return; const r = song.alts.find(x => String(x.id) === b.dataset.id); closeAll(); if (r) openRecord(recordFromTrack(r), song.alts); };
 const howUrl = APP_URL + '?title=';
@@ -1279,7 +1412,7 @@ $('#results').onclick = e => {
   const r = lastResults.find(x => String(x.id) === b.dataset.id);
   if (r) {
     cancelSearch();
-    openRecord(recordFromTrack(r), lastResults.filter(x => sameSong(x,r.trackName)));
+    openRecord(recordFromTrack(r), lastResults.filter(x => sameFamily(x.trackName,r.trackName)));
   }
 };
 $('#lists').onclick = e => {

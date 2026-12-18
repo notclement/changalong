@@ -1,19 +1,21 @@
+import {lookupAml, getAml} from './amll.mjs';
 import {lookup, getPost} from './lyricpinyin.mjs';
 
 // Accept only a song title or a provider ID. No user prompts or arbitrary URLs.
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const lyrics = url.pathname === '/lyrics';
-    if (request.method !== 'GET' || (!lyrics && (url.search || !/^\/meaning\/(?:[1-9]\d{0,11}|p\d{1,20})$/.test(url.pathname))))
+    const amll = url.pathname === '/amll';
+    const lyrics = amll || url.pathname === '/lyrics';
+    if (request.method !== 'GET' || (!lyrics && (url.search || !/^\/meaning\/(?:[1-9]\d{0,11}|p\d{1,20}|a\d{13}[a-f0-9]{8})$/.test(url.pathname))))
       return new Response(null, {status:404});
     if (request.headers.get('Origin') !== env.APP_ORIGIN) return new Response(null,{status:403});
     if (lyrics) {
       const headers = {'Access-Control-Allow-Origin':env.APP_ORIGIN, Vary:'Origin'};
       try {
-        const list = await lookup(url.searchParams.get('title') || '',url.searchParams.get('artist') || '');
+        const list = amll ? await lookupAml(url.searchParams.getAll('title'),url.searchParams.get('artist') || '') : await lookup(url.searchParams.get('title') || '',url.searchParams.get('artist') || '');
         return Response.json(list,{headers:{...headers,'Cache-Control':'private, max-age=600'}});
-      } catch { return new Response(null,{status:502,headers}); }
+       } catch (e) { console.warn('Lyrics provider failed',amll ? 'AMLL' : 'LyricPinyin', e.name, /^AMLL HTTP \d+$/.test(e.message) ? e.message : ''); return new Response(null,{status:502,headers}); }
     }
     const service = env.MEANINGS.get(env.MEANINGS.idFromName('global'));
     const response = await service.fetch(request);
@@ -78,7 +80,7 @@ export class Meanings {
     const day = new Date().toISOString().slice(0,10);
     const slots = this.sql.exec('INSERT INTO quota VALUES (?,1) ON CONFLICT(day) DO UPDATE SET used=used+1 WHERE used<? RETURNING used',day,limit).toArray();
     if (!slots.length) throw new Unavailable(429,'Daily limit');
-    const track = id.startsWith('p') ? await getPost(id) : await getJson('https://lrclib.net/api/get/'+id);
+    const track = id.startsWith('a') ? await getAml(id) : id.startsWith('p') ? await getPost(id) : await getJson('https://lrclib.net/api/get/'+id);
     if (!track || String(track.id)!==id || track.instrumental) return null;
     const lyrics = lyricText(track);
     if (!lyrics) throw new Unavailable(422,'Empty lyrics');

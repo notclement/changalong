@@ -12,7 +12,7 @@ ctx.reply = path => { requests.push(path); return rows };
 ctx.capture = r => opened=r;
 vm.runInContext(source.split('/* ---------- boot')[0]+
   'api=window.reply; aiVariants=aiInitials=async()=>[]; itunesFind=async()=>null; singerZh=async()=>""; toast=()=>{}; openRecord=window.capture;'+
-  'window.test={sharedMeaning:typeof sharedMeaning==="function"?sharedMeaning:null,fromShortcut,matchLocal,findByMeta,prefs,doSearch,openFromMeta,results:()=>lastResults};}',ctx);
+  'window.test={lyricLang:typeof lyricLang==="function"?lyricLang:null,alternateLanguage:typeof alternateLanguage==="function"?alternateLanguage:null,sharedMeaning:typeof sharedMeaning==="function"?sharedMeaning:null,fromShortcut,matchLocal,findByMeta,prefs,doSearch,openFromMeta,results:()=>lastResults};}',ctx);
 const {matchLocal,findByMeta,prefs,doSearch,openFromMeta,results} = ctx.test;
 const catalog=ctx.KTV_CATALOG, tally={};
 function check(group,ok,label) {
@@ -113,8 +113,11 @@ async function interactions(){
   const title='我的世界可以没有你', artist='徐剑秋';
   const backup={id:'p957539441938323334',trackName:title,artistName:artist,plainLyrics:'第一行\n第二行',
     sourceUrl:'https://www.lyricpinyin.com/2025/09/test.html'};
-  let fallback=0;
-  ctx.fetch=async url=>{fallback++;return Response.json([backup])};
+  let fallback=0, amllCalls=0;
+  ctx.fetch=async url=>{
+    if(url.includes('/amll?')){amllCalls++;return Response.json([])}
+    fallback++;return Response.json([backup])
+  };
   rows=[];
   await doSearch(title);
   assert.equal(results()[0]?.id,backup.id);
@@ -136,5 +139,44 @@ async function interactions(){
   assert.equal(opened?.key,'l36462298');
   assert.equal(fallback,3);
   console.log('LyricPinyin and synced duet checks passed');
+  assert.equal(amllCalls,3);
+  // Synthetic songs keep version matching independent of any artist catalogue.
+  const eng={id:101,artistName:'Guest',trackName:'Cloud (English Vers.)',duration:202,
+    plainLyrics:'中文中文中文中文中文\n'+'An English line with some Chinese credits. '.repeat(8)};
+  const cn={...row('Cloud (云朵)','Original',102),duration:202,syncedLyrics:'[00:02]白云\n[00:06]蓝天'};
+  const findCloud=()=>findByMeta(eng.trackName,eng.artistName);
+  rows=[eng,cn];
+  let list=await findCloud();
+  assert.equal(list[0].id,102);
+  assert(list.sure);
+  assert.equal(ctx.test.alternateLanguage({title:cn.trackName,artist:cn.artistName,dur:cn.duration,lang:'zh',key:'l102',alts:list}).id,101);
+  assert.equal(ctx.test.lyricLang(eng),'other');
+  assert.equal((await findByMeta('Cloud','Guest'))[0].id,102);
+  assert.equal(ctx.test.alternateLanguage({title:eng.trackName,artist:eng.artistName,dur:202,lang:'other',key:'l101',alts:list}).id,102);
+  for(const other of [{...cn,duration:240},{...cn,trackName:'Cloud'},{...cn,albumName:'Live'}]){
+    rows=[eng,other];
+    assert.equal((await findCloud())[0].id,101);
+  }
+  rows=[eng,cn,{...cn,id:103,artistName:'Another'}];
+  assert.equal((await findCloud())[0].id,101);
+  rows=[{...eng,trackName:'Cloud'}, {...cn,trackName:'Cloud',artistName:'Guest'}];
+  assert.equal((await findByMeta('Cloud','Guest'))[0].id,102);
+  rows=[{...eng,trackName:'Cloud'},cn];
+  assert.equal((await findByMeta('Cloud','Guest'))[0].id,101);
+  const amll={...cn,id:'a1745497818341b3a0c7ee',trackName:title,artistName:artist,
+    sourceUrl:'https://github.com/amll-dev/amll-ttml-db/blob/main/raw-lyrics/example.ttml'};
+  const providers=[];
+  ctx.fetch=async url=>{providers.push(url.split('?')[0].split('/').pop());return Response.json([amll])};
+  rows=[{id:104,trackName:title,artistName:artist,plainLyrics:'第一行\n第二行'}];
+  assert.equal((await findByMeta(title,artist))[0].id,amll.id);
+  await doSearch(title);
+  assert.equal(results()[0].id,amll.id);
+  rows=Promise.reject(Error('outage'));
+  assert.equal((await findByMeta(title,artist))[0].id,amll.id);
+  assert.deepEqual(providers,['amll','amll','amll']);
+  ctx.fetch=async url=>url.includes('/amll?') ? new Response(null,{status:502}) : Response.json([backup]);
+  rows=[];
+  assert.equal((await findByMeta(title,artist))[0].id,backup.id);
+  console.log('Language preference, version safeguards and AMLL failover passed');
   console.log('Search interactions passed');
 }

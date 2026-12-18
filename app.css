@@ -63,6 +63,7 @@ textarea.field{min-height:160px;font:15px/1.5 var(--han);resize:vertical;backgro
 
 /* sing */
 .shead{width:100%;max-width:var(--wide);margin:0 auto;padding:8px 10px 6px;display:grid;grid-template-columns:44px 1fr 44px;align-items:center;gap:2px}
+#bLanguage{grid-column:1/-1;justify-self:center;max-width:100%;min-height:36px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .song{text-align:center;padding:2px 6px;border-radius:12px;min-height:44px}
 .song .t{font:600 17px/1.25 var(--han);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .song .tp{font-size:12.5px;line-height:1.25;color:var(--hl);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
