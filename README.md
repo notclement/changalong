@@ -4,7 +4,7 @@
 
 Sing Chinese songs at karaoke without reading Chinese. Lyrics show pinyin under every character and highlight in time with the music.
 
-**[Open the app →](https://notclement.github.io/changalong/)**
+**[Open the app →](https://sing.clement.sg/)**
 
 | Search | Sing | Song info |
 | :---: | :---: | :---: |
@@ -15,7 +15,7 @@ Sing Chinese songs at karaoke without reading Chinese. Lyrics show pinyin under 
 - Pinyin with tone marks under each character; Cantonese (jyutping) per song; Korean romanisation
 - Lyrics in time with the music: tap the line being sung once, then it scrolls by itself
 - Duet colours (Him / Her / Both) and a 3-2-1 countdown after instrumentals
-- Search by title, part of a title, or pinyin initials (`nnmat` → 你那么爱她)
+- Search by title, artist, full pinyin for catalogue and recent songs (qing tian), or initials (`nnmat` → 你那么爱她)
 - Short AI summary of what a song is about, and one-tap lyric translation
 - Works offline for songs you've opened
 
@@ -39,11 +39,11 @@ Create a shortcut named "ChangAlong" that does this:
 2. If no song is recognised, show the alert "No song found. Try again closer to the speaker." and stop.
 3. Get the Title of the Shazam Media and URL-encode it.
 4. Get the Artist of the same Shazam Media and URL-encode it.
-5. Build this URL, inserting the encoded values: https://notclement.github.io/changalong/?title=[encoded title]&artist=[encoded artist]
+5. Build this URL, inserting the encoded values: https://sing.clement.sg/?title=[encoded title]&artist=[encoded artist]
 6. Open that URL (in the default browser).
 ```
 
-No AI builder? Add these actions by hand: Recognize Music → URL Encode (Shazam Media → Title) → Text `https://notclement.github.io/changalong/?title=` + URL Encoded Text → Open URLs.
+No AI builder? Add these actions by hand: Recognize Music → URL Encode (Shazam Media → Title) → Text `https://sing.clement.sg/?title=` + URL Encoded Text → Open URLs.
 
 ## How to use
 
@@ -61,6 +61,8 @@ Free, no account. Your fixes and recent songs stay on your phone.
 ## Development
 
 Static files, no build step: `python3 -m http.server`, then open `localhost:8000`.
+Run the offline search checks with `node search.test.cjs`. Compare the same fixtures against v1.3.1 with `node search.test.cjs 2a112bb`. The checks use the bundled catalogue and simulated responses, so live coverage can differ.
+
 On each release, bump `VERSION` in `app.js`, the `?v=` numbers in `index.html` and `CACHE` in `sw.js`.
 Add songs to `vendor/catalog.js` as `['Title', 'Singer']`, or `['Title', 'Singer', 'y']` for Cantonese.
 
@@ -71,6 +73,10 @@ Tested on iPhone 17 Pro Max only, in Safari and Chrome. Listen opens songs in yo
 Made by [Clement](https://www.linkedin.com/in/clementsg).
 
 ## Changelog
+
+**1.3.2**
+- Search by full pinyin, artist aliases and either Chinese script. Short English queries also search LRCLIB.
+- Check singers and recording versions before opening lyrics. Group similar uploads and discard outdated results.
 
 **1.3.1**
 - Search works with extra words: a Chinese title typed with the singer in English (or anything else) also searches the Chinese part on its own

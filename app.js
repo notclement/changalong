@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.1';
+const VERSION = '1.3.2';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -120,9 +120,11 @@ function readings(ch) {
 /* ---------- LRCLIB ---------- */
 async function api(path) {
   log('GET', path);
-  const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 12000);
+  const ctl = new AbortController(), signal = activeSearch?.signal;
+  const abort = () => ctl.abort(), to = setTimeout(abort,12000);
+  signal?.addEventListener('abort',abort);
   try { const r = await fetch(API + path, { signal: ctl.signal }); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }
-  finally { clearTimeout(to); }
+  finally { clearTimeout(to); signal?.removeEventListener('abort',abort); }
 }
 const rank = list => list.filter(r => !r.instrumental && (r.syncedLyrics || r.plainLyrics)).sort((a, b) => (!!b.syncedLyrics - !!a.syncedLyrics));
 // LRCLIB's free-text search also matches album names (有一天我會 is also an album, so every song on it came back).
@@ -133,58 +135,108 @@ function notAlbumOnly(list, q) {
   const all = list.filter(r => { const h = hay(r); return toks.every(t => h.some(x => x.includes(t))); });
   return all.length ? all : list.filter(r => { const h = hay(r); return toks.some(t => h.some(x => x.includes(t))); });
 }
-async function searchQ(q) { return rank(notAlbumOnly(await api('/search?q=' + encodeURIComponent(q)), q)); }
-const cleanT = s => String(s || '').replace(/[（(\[【].*?[）)\]】]/g, '').replace(/\s*[-–]\s*(live|remaster.*|伴奏|ktv).*$/i, '').trim();
-const zhRuns = s => (String(s || '').match(/[\u3400-\u9fff\uf900-\ufaff々〇]+/g) || []).sort((a, b) => b.length - a.length);
-const zhPart = s => zhRuns(s)[0] || '';        // the longest Chinese run: "你我他的故事 The Story of Us Three" → "你我他的故事"
-const squash = s => simp(String(s || '')).replace(/[\s·・.,，。'’!?！？-]+/g, '').toLowerCase();
-const sameSong = (r, t) => { const a = squash(r.trackName), b = squash(t); return !!a && !!b && (a.includes(b) || (b.includes(a) && a.length >= 2)); };
-// Singer check: Shazam's singer vs a result's. Works across Traditional/Simplified (squash simplifies both),
-// duets ("A & B") and, via the AI-looked-up Chinese name, English vs Chinese names (Joi Chua ↔ 蔡淳佳).
-const singerParts = a => String(a || '').split(/\s*(?:&|,|，|、|\/|;|\bx\b|\bfeat\.?|\bft\.?|\band\b)\s*/i).map(squash).filter(x => x.length >= 2);
-const sameSinger = (r, names) => { const ra = squash(r.artistName); return !!ra && names.some(n => singerParts(n).some(p => ra.includes(p) || (p.includes(ra) && ra.length >= 2))); };
-// Shazam's title/singer → lyrics. Search as given first; if that finds nothing, quietly retry in Simplified.
-// A result is opened by itself only if its title matches AND its singer is the one Shazam heard (.sure);
-// otherwise the results are listed for the user to pick.
-async function findByMeta(title, artist, onStep) {
-  const T = cleanT(title), A = cleanT(artist), sT = simp(T), sA = simp(A), enc = encodeURIComponent;
-  const tries = [];
-  if (title && artist) tries.push('/search?track_name=' + enc(title) + '&artist_name=' + enc(artist));
-  if (T && A) tries.push('/search?q=' + enc(T + ' ' + A));
-  if (T) tries.push('/search?q=' + enc(T));
-  if (sT !== T || sA !== A) { if (sA) tries.push('/search?q=' + enc(sT + ' ' + sA)); tries.push('/search?q=' + enc(sT)); }
-  let names = A ? [A] : [];
-  const pool = [], seen = new Set();
-  let good = r => sameSong(r, T) && (!A || sameSinger(r, names));
-  const add = rs => { for (const r of rs) if (!seen.has(r.id)) { seen.add(r.id); pool.push(r); } };
-  for (const p of tries) {
-    const q = new URLSearchParams(p.split('?')[1]).get('q');
-    add(rank(q ? notAlbumOnly(await api(p), q) : (await api(p)) || []));
-    if (pool.some(good)) break;
+let searchSeq = 0, activeSearch;
+function cancelSearch() {
+  activeSearch?.abort();
+  activeSearch = new AbortController();
+  return ++searchSeq;
+}
+// Keep request reuse scoped to one search. Never retain a library of lyrics in memory.
+function makeSearch() {
+  const seq = searchSeq, memo = new Map();
+  function check() { if (seq !== searchSeq) throw new DOMException('Superseded','AbortError'); }
+  async function raw(path) {
+    check();
+    if (!memo.has(path)) memo.set(path, api(path));
+    const rows = await memo.get(path);
+    check();
+    return rows || [];
   }
-  // singer given in English/romanised and nothing matched: look up their Chinese name and check again
-  if (A && !pool.some(good) && ![...A].some(isZh)) {
-    onStep && onStep('Checking the singer’s Chinese name…');
-    const it = await itunesFind(T, A);
-    let zh = it && it.zhArtist;
-    if (zh) { store.set('zhname.' + A, zh); names = [A, zh]; }
-    if (!pool.some(good)) { const z2 = await singerZh(A, T); if (z2) { names = [...names, z2]; zh = zh || z2; } }
-    if (zh && !pool.some(good)) add(await searchQ(sT + ' ' + zh));
+  async function query(q) {
+    return rank(notAlbumOnly(await raw('/search?q='+encodeURIComponent(q)), q));
   }
-  let list = pool.length ? pool : await findVariants(T, A, onStep);
-  if (list.vs && list.vs.length) {          // the AI named the song's Chinese title/singer: those count as the same song and singer
-    const titles = [T, ...list.vs.map(v => v.s)]; names = [...names, ...list.vs.map(v => v.a).filter(Boolean)];
-    good = r => titles.some(t => sameSong(r, t)) && (!A || sameSinger(r, names));
-  }
-  const sure = list.filter(good), rest = list.filter(r => !good(r));
-  const out = rank([...sure, ...rest]); out.sure = sure.length > 0; out.ai = list.ai; out.near = list.near;
-  out.sort((a, b) => good(b) - good(a));
-  log('match check', T, '·', names.join(' / '), '→', out.sure ? 'same song and singer' : 'not sure, listing results');
+  return Object.assign(query,{raw,check});
+}
+// Keep matching independent of the user's display script.
+const simplified = s => window.toSimplified?.(String(s ?? '')) ?? String(s ?? '');
+const traditional = s => window.toTraditional?.(s) ?? s;
+const squash = s => simplified(s).normalize('NFKC').replace(/[\s·・.,，。'’!?！？-]+/g, '').toLowerCase();
+const aliases = {jaychou:'周杰伦', jjlin:'林俊杰', easonchan:'陈奕迅', jackycheung:'张学友',
+  gem:'邓紫棋', mayday:'五月天', alin:'黄丽玲', fayewong:'王菲', andylau:'刘德华', jolintsai:'蔡依林'};
+const alias = a => Object.hasOwn(aliases, squash(a)) ? aliases[squash(a)] : '';
+const singerParts = a => simplified(a).split(/\s*(?:&|,|，|、|\/|;|\bx\b|\bfeat\.?|\bft\.?|\band\b|(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff]))\s*/i)
+  .map(p => alias(p) || squash(p)).filter(Boolean).sort();
+const singerKey = a => singerParts(a).join('|');
+const sameSinger = (r, names) => !!r.artistName && names.some(n => singerKey(n) === singerKey(r.artistName));
+const zhRuns = s => (String(s || '').match(/[\u3400-\u9fff\uf900-\ufaff々〇]+/g) || []).sort((a,b) => b.length-a.length);
+const zhPart = s => zhRuns(s)[0] || '';
+const cleanT = s => String(s || '').replace(/[（(\[【]([^）)\]】]*)[）)\]】]/g, (all, tag) =>
+  versionTag(tag) || /^(?:official (?:music )?video|hd|mv)$/i.test(tag.trim()) ? '' : all)
+  .replace(/\s+[-–]\s*(live\b|remaster\w*|伴奏|ktv\b|remix\b).*$/i, '').trim();
+const sameSong = (r,t) => !!cleanT(t) && squash(cleanT(r.trackName)) === squash(cleanT(t));
+
+// Only the supplied metadata and verified aliases authorize opening a recording.
+// Guesses from variant searches can be displayed but cannot authorize an open.
+function orderMatches(rows, title, names, duration, version = versionTag(title)) {
+  const target = squash(cleanT(title));
+  const scored = rows.map(r => {
+    const exact = sameSong(r,title), singer = sameSinger(r,names);
+    const ver = versionTag(r.trackName + ' ' + (r.albumName || ''));
+    const delta = duration && r.duration ? Math.abs(duration-r.duration) : null;
+    const partial = target && squash(r.trackName).includes(target);
+    const score = (exact ? 45 : partial ? 18 : 0) + (singer ? 35 : 0) + (version === ver ? 10 : 0)
+      + (delta != null && delta <= 3 ? 5 : 0) + (r.syncedLyrics ? 5 : 0);
+    return {r, score, safe: exact && singer && version === ver && (delta == null || delta <= 3)};
+  }).sort((a,b) => b.score-a.score);
+  // A catalogue can have many uploads of the same cut and a few short clips.
+  // Only break a score tie when a clear majority agrees on the duration.
+  const tied = scored.filter(x => x.score === scored[0].score);
+  const close = (a,b) => a.duration && b.duration && Math.abs(a.duration-b.duration) <= 3;
+  for (const x of tied) x.support = tied.filter(y => close(x.r,y.r)).length;
+  tied.sort((a,b) => b.support-a.support);
+  const best = tied[0];
+  const out = [...tied,...scored.slice(tied.length)].map(x=>x.r);
+  out.sure = !!best && best.safe && best.score >= 90 && (tied.length === 1 || best.support > tied.length/2);
+  out.matched = !!best?.safe;
   return out;
+}
+async function findByMeta(title, artist, onStep, duration) {
+  const T = cleanT(title), A = (artist || '').trim(), names = A ? [A] : [];
+  const pool = new Map(), query = makeSearch(), enc = encodeURIComponent;
+  const add = rows => { for (const r of rows) pool.set(r.id,r); };
+  const ordered = () => orderMatches([...pool.values()],title,names,duration);
+  if (title && A) add(rank(await query.raw('/search?track_name='+enc(title)+'&artist_name='+enc(A))));
+  const verified = store.get('itname.'+A,'');
+  if (verified) names.push(verified);
+  const translated = verified || alias(A) || store.get('zhname.'+A,'');
+  const combined = translated || A;
+  const terms = [combined && T+' '+combined, T, simplified(T), traditional(T)];
+  for (const term of new Set(terms)) {
+    if (ordered().matched) break;
+    if (term) {
+      try { add(await query(term)); }
+      catch (err) { query.check(); if (!pool.size) throw err; break; }
+    }
+  }
+  if (A && !translated && ![...A].some(isZh) && !ordered().matched) {
+    onStep?.('Checking the singer’s Chinese name…');
+    const it = await itunesFind(T,A);
+    query.check();
+    if (it?.zhArtist) {
+      names.push(it.zhArtist);
+      store.set('itname.'+A,it.zhArtist);
+    }
+    const zh = it?.zhArtist || (!pool.size && await singerZh(A,T));
+    if (zh && !ordered().sure) add(await query(T+' '+zh));
+  }
+  if (pool.size) return ordered();
+  const other = await findVariants(T,A,onStep,query);
+  other.sure = false;
+  return other;
 }
 // Nothing under the exact name: try the Chinese part only, Traditional/Simplified spellings, then ask the AI for the Chinese title.
 // Only songs whose title matches are opened; anything else comes back as .near (closest results) for the user to pick.
-async function findVariants(title, artist, onStep) {
+async function findVariants(title, artist, onStep, searchQ = makeSearch()) {
   const near = [], seen = new Set(), done = new Set();
   const tryQ = async (q, want) => {
     q = q.trim(); if (!q || done.has(q)) return null; done.add(q); log('variant search', q);
@@ -194,12 +246,13 @@ async function findVariants(title, artist, onStep) {
   };
   const zt = zhPart(title) || title, za = zhPart(artist), tr = window.toTraditional || (s => s);
   onStep && onStep('Trying other spellings…');
-  for (const [q, want] of [[zt + ' ' + za, zt], [zt, zt], [tr(zt) + ' ' + tr(za), zt], [tr(zt), zt], [simp(zt), zt]]) {
+  for (const [q, want] of [[zt + ' ' + za, zt], [zt, zt], [tr(zt) + ' ' + tr(za), zt], [tr(zt), zt], [simplified(zt), zt]]) {
     const hit = await tryQ(q, want); if (hit) return hit;
   }
   // the AI: the Chinese title (if Shazam gave English/romanised), other titles the song goes by, and other singers' versions
   onStep && onStep('Asking the AI for other names and versions…');
   const vs = await aiVariants(title, artist, () => onStep && onStep('The free AI is busy, trying again in a few seconds…'));
+  searchQ.check();
   const wants = [zt].concat(vs.map(v => v.s));
   const okAny = r => wants.some(w => sameSong(r, w));
   for (const v of vs) for (const q of [v.s + ' ' + v.a, v.s, v.t]) {
@@ -247,14 +300,27 @@ function resultRow(r, extra) {
   const synced = !!r.syncedLyrics;
   return '<button class="res" data-id="' + esc(r.id) + '"><span class="art" data-t="' + esc(r.trackName || '') + '" data-a="' + esc(r.artistName || '') + '">' + esc(simp((r.trackName || '?').trim().charAt(0))) + '</span><span class="rm"><div class="t">' + esc(simp(r.trackName)) + '</div>' + tpRow(r.trackName) + '<div class="a">' + esc(withPy(r.artistName)) + (r.albumName ? ' · ' + esc(r.albumName) : '') + (r.duration ? ' · ' + fmt(r.duration) : '') + '</div></span><span class="badges"><span class="badge">' + (extra || (synced ? (/<\d+:\d+/.test(r.syncedLyrics) ? 'Word synced' : 'Synced') : 'Lyrics only')) + '</span>' + [versionTag(r.trackName + ' ' + (r.albumName || '')), DUET_RX.test(r.syncedLyrics || r.plainLyrics || '') ? 'Duet' : ''].filter(Boolean).map(t => '<span class="badge">' + t + '</span>').join('') + '</span></button>';
 }
+// Collapse identical-looking uploads here. Keep all IDs for Song Info.
+function resultRows(list, limit) {
+  const seen = new Set(), rows = [];
+  for (const r of list) {
+    const key = [squash(r.trackName),singerKey(r.artistName),squash(r.albumName),fmt(r.duration),
+      !!r.syncedLyrics, /<\d+:\d+/.test(r.syncedLyrics), DUET_RX.test(r.syncedLyrics || r.plainLyrics)].join('\n');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push(resultRow(r));
+    if (rows.length === limit) break;
+  }
+  return rows.join('');
+}
 function renderResults(list, q) {
   if (!list.length && list.near && list.near.length) {
     lastResults = list.near;
-    $('#results').innerHTML = '<p class="msg">No exact match for “' + esc(q) + '”.</p><div class="sec">Closest results</div>' + list.near.slice(0, 15).map(r => resultRow(r)).join('');
+    $('#results').innerHTML = '<p class="msg">No exact match for “' + esc(q) + '”.</p><div class="sec">Closest results</div>' + resultRows(list.near,15);
     loadArts($('#results')); return;
   }
   lastResults = list;
-  $('#results').innerHTML = list.length ? '<div class="sec">Results for “' + esc(q) + '”</div>' + list.slice(0, 25).map(r => resultRow(r)).join('')
+  $('#results').innerHTML = list.length ? '<div class="sec">Results for “' + esc(q) + '”</div>' + resultRows(list,25)
     : '<p class="msg">No lyrics found for “' + esc(q) + '”. Try the Chinese title, or the singer’s name only.</p>';
   loadArts($('#results'));
 }
@@ -282,10 +348,11 @@ const itSearch = async (term, country) => { const d = await jsonp('https://itune
 async function itunesFind(title, artist) {
   const k = 'it.' + squash(title) + '|' + squash(artist), c = store.get(k, undefined); if (c !== undefined) return c;
   const pick = rs => rs.find(r => sameSong({ trackName: r.trackName }, title) && (!artist || sameSinger({ artistName: r.artistName }, [artist])));
-  const term = (simp(title) + ' ' + (artist || '')).trim();
-  let rs = await itSearch(term, [...String(artist || title)].some(isZh) ? 'TW' : 'SG'); if (rs == null) return null;
+  const term = (simplified(title) + ' ' + (artist || '')).trim();
+  const country = [...String(artist || title)].some(isZh) ? 'TW' : 'SG';
+  let rs = await itSearch(term,country); if (rs == null) return null;
   let hit = pick(rs);
-  if (!hit) { rs = await itSearch(term, 'TW'); hit = rs && pick(rs); }
+  if (!hit && country !== 'TW') { rs = await itSearch(term, 'TW'); hit = rs && pick(rs); }
   if (!hit && window.toTraditional && toTraditional(term) !== term) { rs = await itSearch(toTraditional(term), 'TW'); hit = rs && pick(rs); }
   let zhArtist = '';
   if (hit && ![...(hit.artistName || '')].some(isZh)) {
@@ -300,6 +367,7 @@ async function itunesFind(title, artist) {
 async function loadArts(box, max = 8) {
   const spans = [...box.querySelectorAll('.art[data-t]:not(.img)')].slice(0, max);
   for (const sp of spans) {
+    if (!sp.isConnected) break;
     const v = await itunesFind(sp.dataset.t, sp.dataset.a);
     if (v && v.art && sp.isConnected) { const im = new Image(); im.onload = () => { sp.style.backgroundImage = 'url("' + v.art + '")'; sp.classList.add('img'); }; im.src = v.art; }
   }
@@ -307,7 +375,7 @@ async function loadArts(box, max = 8) {
 /* ---------- local suggestions: popular KTV songs + your history, matched by pinyin initials or part of a title ---------- */
 let localIdx = null;
 function pyKeys(t) {
-  const P = PP(); t = simp(t || ''); if (!P) return { ini: '', full: '' };
+  const P = PP(); t = simplified(t); if (!P) return { ini: '', full: '' };
   try {
     const arr = P.pinyin(t, { toneType: 'none', type: 'array', nonZh: 'consecutive' }).map(x => x.toLowerCase().replace(/[^a-z0-9ü]/g, '').replace(/ü/g, 'v')).filter(Boolean);
     return { ini: arr.map(x => x[0]).join(''), full: arr.join('') };
@@ -315,99 +383,126 @@ function pyKeys(t) {
 }
 function buildLocal() {
   const seen = new Set(), out = [];
-  const add = (title, artist, extra) => { const k = simp(title) + '|' + simp(artist || ''); if (seen.has(k)) return; seen.add(k); out.push({ title: simp(title), artist: simp(artist || ''), tI: [...String(title)].some(isZh) ? pyKeys(title).ini : '', ...extra }); };
+  const add = (title, artist, extra) => {
+    const key = squash(title)+'|'+singerKey(artist);
+    if (seen.has(key)) return;
+    seen.add(key);
+    const py = [...title].some(isZh) ? pyKeys(title) : {};
+    out.push({title,artist:artist || '',tt:squash(title),artistKey:singerKey(artist),tI:py.ini,full:py.full,...extra});
+  };
   for (const h of store.get('hist', [])) add(h.title, h.artist, { key: h.key });
   for (const [t, a, y] of (window.KTV_CATALOG || [])) add(t, a, { yue: y === 'y' });
   return out;
 }
 function matchLocal(q) {
   localIdx ||= buildLocal();
-  const raw = q.trim(), lat = raw.toLowerCase().replace(/[\s'’-]+/g, '');
-  const cjk = [...raw].some(isZh), sq = simp(raw).replace(/\s+/g, '');
+  const raw = q.trim(), lat = squash(raw), artistKey = singerKey(raw);
+  if (!lat) return [];
   const hits = [];
   for (const e of localIdx) {
     let score = 0;
-    const tt = e.title.replace(/\s+/g, '');
-    if (cjk) { if (tt === sq) score = 100; else if (tt.startsWith(sq)) score = 90; else if (tt.includes(sq)) score = 70; }  // part of a title
-    else if (e.tI && /^[a-z0-9]+$/.test(lat)) {                                                                                   // first letters of the title's pinyin
+    const tt = e.tt;
+    if (tt === lat || e.full === lat) score = 100;
+    else if (e.artistKey && (tt+e.artistKey === lat || e.artistKey+tt === lat)) score = 110;
+    else if (e.artistKey && artistKey === e.artistKey) score = 60;
+    else if (tt.startsWith(lat)) score = 90;
+    else if (tt.includes(lat)) score = 70;
+    else if (e.tI && /^[a-z0-9]+$/.test(lat)) {
       if (e.tI === lat) score = 100; else if (lat.length >= 2 && e.tI.startsWith(lat)) score = 85; else if (lat.length >= 3 && e.tI.includes(lat)) score = 40;
     }
-    if (score) hits.push([score + (e.key ? 5 : 0) + (!cjk && [...e.title].some(isZh) ? 20 : 0) + (e.yue ? 0 : 12), e]);  // initials: Chinese songs first, Mandarin before Cantonese
+    if (score) hits.push([score + (e.key ? 5 : 0) + (e.yue ? 0 : 2), e]);
   }
   return hits.sort((a, b) => b[0] - a[0]).slice(0, 8).map(x => x[1]);
 }
 let lastSugg = [];
-const INIT_HINT = '<p class="msg">Press <b>Search</b> to find songs with these initials.</p>';
+const INIT_HINT = '<p class="msg">Press Search to look up a title, artist or initials.</p>';
 function suggRow(e, i) {
   return '<button class="res" data-sugg="' + i + '"><span class="art">' + esc(e.title.charAt(0)) + '</span><span class="rm"><div class="t">' + esc(e.title) + '</div>' + tpRow(e.title) + '<div class="a">' + esc(withPy(e.artist)) + '</div></span><span class="badges">' + (e.key ? '<span class="badge">Recent</span>' : '') + (e.ai ? '<span class="badge">AI match</span>' : '') + (e.yue ? '<span class="badge">Cantonese</span>' : '') + '</span></button>';
 }
 async function openFromMeta(e) {
+  const seq = cancelSearch();
   if (e.key) { const rec = store.get('song.' + e.key, null); if (rec) return openRecord(rec); }
   toast('Finding lyrics for ' + e.title + '…');
   try {
-    const list = await findByMeta(e.title, e.artist.split(/\s+/)[0]);
-    if (!list.length) { toast('No lyrics found for ' + e.title); return; }
+    const list = await findByMeta(e.title, e.artist);
+    if (seq !== searchSeq) return;
+    if (!list.sure) {
+      renderResults(list,e.title);
+      if (list.length) $('#results').insertAdjacentHTML('afterbegin','<p class="msg">Select the correct recording.</p>');
+      return;
+    }
     const rec = recFromLrclib(list[0]);
     if (e.yue && store.get('yue.' + rec.key, null) == null) store.set('yue.' + rec.key, true);
     return openRecord(rec, list);
-  } catch (err) { log('suggestion lookup failed', err); toast('Couldn’t reach the lyrics server'); }
+  } catch (err) { if (seq === searchSeq) toast('Couldn’t reach the lyrics server'); }
 }
-let searchSeq = 0;
-const seekingCard = (q, line2) => '<div class="seeking"><span class="spin" aria-hidden="true"></span><div><b>Finding songs for “' + esc(q) + '”…</b><div class="muted">' + line2 + '</div></div></div>' +
-  '<div class="skel"><i></i><i></i><i></i></div>';
-async function searchInitials(ini, q) {
-  const my = ++searchSeq, local = matchLocal(q);
-  const head = () => local.length ? '<div class="sec">Suggestions</div>' + local.map(suggRow).join('') : '';
-  lastSugg = local;
-  $('#results').innerHTML = head() + seekingCard(q, 'Matching pinyin initials with AI. This takes a few seconds.');
-  const ai = await aiInitials(ini, () => { if (my === searchSeq) { const m = $('#results .seeking .muted'); if (m) m.textContent = 'The free AI is busy, trying again in a few seconds…'; } });
-  if (my !== searchSeq) return;                                   // a newer search replaced this one
-  const known = new Set(local.map(e => e.title + '|' + e.artist));
-  const extra = (ai || []).filter(e => !known.has(e.title + '|' + e.artist));
-  lastSugg = local.concat(extra.filter(e => !e.yue), extra.filter(e => e.yue));   // Mandarin first
-  if (!lastSugg.length) {
-    $('#results').innerHTML = '<p class="msg">' + (ai == null ? 'Couldn’t reach the AI right now. Try again in a moment, or type the title in Chinese.' : 'No songs found for “' + esc(q) + '”. Try typing the title in Chinese.') + '</p>';
-    return;
-  }
-  $('#results').innerHTML = '<div class="sec">Songs matching “' + esc(q) + '”</div>' + lastSugg.map(suggRow).join('') + (ai == null ? '<p class="msg">The AI didn’t answer, so only songs you’ve opened or popular ones are shown.</p>' : '');
+function searchTerms(q, local) {
+  const text = cleanT(q), latin = squash(text), artistOnly = alias(text);
+  const pinyin = local.find(e => e.full && e.full === latin);
+  // Check both word orders before falling back to the longest Chinese run.
+  const parts = text.split(/\s+/);
+  const split = parts.slice(0,6).findIndex((_,i) => {
+    if (!i || artistOnly) return false;
+    const prefix = parts.slice(0,i).join(' '), key = singerKey(prefix);
+    return alias(prefix) || localIdx.some(e => e.artistKey === key);
+  });
+  const part = zhPart(text);
+  const exact = local.find(e => e.tt === latin);
+  const title = exact?.title || (split > 0 ? parts.slice(split).join(' ') : pinyin?.title || part || text);
+  const artist = exact ? '' : split > 0 ? parts.slice(0,split).join(' ') : part ? text.replace(part,' ').trim() : '';
+  const terms = [q];
+  if (artistOnly) terms.push(artistOnly);
+  if (artist) terms.push(title+' '+(alias(artist)||artist));
+  if (!artistOnly) terms.push(title);
+  for (const term of [...terms]) terms.push(simplified(term),traditional(term));
+  return {title,artist,terms:[...new Set(terms.filter(Boolean))]};
 }
 async function doSearch(q) {
-  searchSeq++;
+  const seq = cancelSearch(), query = makeSearch();
   q = q.trim(); if (!q) return;
-  lastSugg = matchLocal(q);
-  const sugg = lastSugg.length ? '<div class="sec">Suggestions</div>' + lastSugg.map(suggRow).join('') : '';
-  $('#results').innerHTML = sugg + '<p class="msg">Searching lyrics…</p>';
-  // pure initials like "yyyy" mean nothing to the lyrics server: show known matches, then ask the AI for more
-  const ini = q.replace(/\s+/g, '').toLowerCase();
-  if (/^[a-z]{2,10}$/.test(ini)) return searchInitials(ini, q);
+  const local = lastSugg = matchLocal(q);
+  const sugg = local.length ? '<div class="sec">Suggestions</div>' + local.map(suggRow).join('') : '';
+  const message = m => { if (seq === searchSeq) $('#results').innerHTML = sugg+'<p class="msg">'+esc(m)+'</p>'; };
+  message('Searching lyrics…');
+  const {title,artist,terms} = searchTerms(q,local);
+  const ini = squash(q), version = versionTag(q);
+  const names = artist ? [artist] : [q];
   try {
-    let list = await searchQ(q);
-    const my = searchSeq, tr = window.toTraditional || (s => s), uniq = a => [...new Set(a)];
-    // nothing as typed: quietly flip Traditional ↔ Simplified
-    for (const x of uniq([simp(q), tr(q)])) { if (list.length || my !== searchSeq) break; if (x !== q) list = await searchQ(x); }
-    // still nothing and the search mixes a Chinese title with other words ("我不再想你了 Kuan Hong & 小鼠"):
-    // search each Chinese part on its own (longest first, both scripts), then put results by the other words' singer first
-    const runs = zhRuns(q).filter(r => [...r].length >= 2);
-    if (!list.length && runs.length && runs.join('') !== q.replace(/\s+/g, '')) {
-      for (const r of runs) {
-        for (const x of uniq([r, simp(r), tr(r)])) { if (my !== searchSeq) return; const got = await searchQ(x); if (got.length) { list = got; break; } }
-        if (list.length) {
-          const rest = q.replace(r, ' ').trim(); list = [...list.filter(x => sameSinger(x, [rest])), ...list.filter(x => !sameSinger(x, [rest]))];
-          if (r !== runs[0]) { const near = list; list = []; list.near = near; }   // only a shorter part (e.g. the singer) matched: show as closest, not as the song
-          break;
-        }
+    const pool = new Map();
+    for (const term of terms) {
+      try { for (const r of await query(term)) pool.set(r.id,r); }
+      catch (err) { query.check(); if (!pool.size) throw err; break; }
+      if ([...pool.values()].some(r => sameSong(r,title) && (!artist || sameSinger(r,names))
+        && (!version || versionTag(r.trackName+' '+(r.albumName || '')) === version))) break;
+      if (pool.size && !artist && !version && title === q) break;
+      if (pool.size) {
+        renderResults(orderMatches([...pool.values()],title,names,null,version),q);
+        if (sugg) $('#results').insertAdjacentHTML('afterbegin',sugg);
       }
     }
-    if (!list.length) {
-      const partNear = list.near;
-      list = await findVariants(q.replace(/\s+/g, ' '), '', m => { if (my === searchSeq) $('#results').innerHTML = sugg + '<div class="seeking"><span class="spin"></span><div><b>No exact match yet</b><div class="muted">' + esc(m) + '</div></div></div>'; });
-      if (my !== searchSeq) return;
-      if (!list.length && !(list.near && list.near.length) && partNear) list.near = partNear;
+    if (seq !== searchSeq) return;
+    let list = orderMatches([...pool.values()],title,names,null,version);
+    if (!list.length && !local.length) {
+      if (/^[a-z]{2,10}$/.test(ini) && !/\s/.test(q) && !alias(q)) {
+        message('Checking pinyin initials…');
+        const guesses = await aiInitials(ini);
+        if (seq !== searchSeq) return;
+        if (guesses?.length) {
+          lastSugg = guesses;
+          $('#results').innerHTML = '<div class="sec">Pinyin suggestions</div>'+guesses.map(suggRow).join('');
+          return;
+        }
+      }
+      list = await findVariants(title,artist,message,query);
     }
-    // a short run of letters is probably pinyin initials: put Chinese titles first
-    if (/^[a-z]{2,8}$/i.test(q.replace(/\s+/g, ''))) list = [...list.filter(r => [...(r.trackName || '')].some(isZh)), ...list.filter(r => ![...(r.trackName || '')].some(isZh))];
-    renderResults(list, q); if (sugg) $('#results').insertAdjacentHTML('afterbegin', sugg); }
-  catch (e) { log('search error', e); $('#results').innerHTML = sugg + '<p class="msg">Couldn’t reach the lyrics server. Check your connection and try again.</p>'; }
+    if (seq !== searchSeq) return;
+    if (list.length || !local.length) renderResults(list,q);
+    else $('#results').innerHTML = '';
+    if (sugg) $('#results').insertAdjacentHTML('afterbegin',sugg);
+  } catch (err) {
+    log('search error',err);
+    message('Couldn’t reach the lyrics server. Check your connection and try again.');
+  }
 }
 
 
@@ -451,7 +546,7 @@ function loadJyutping() {
   if (window.ToJyutping) return Promise.resolve();
   return jpLoading ||= new Promise((ok, bad) => { const sc = document.createElement('script'); sc.src = 'vendor/to-jyutping.js'; sc.onload = ok; sc.onerror = bad; document.head.appendChild(sc); });
 }
-const VERSION_RX = [[/伴奏|instrumental|karaoke|ktv|off ?vocal/i, 'Instrumental'], [/live|現場|现场|演唱會|演唱会|concert/i, 'Live'], [/remix|mix\b|DJ/i, 'Remix'], [/acoustic|不插電|不插电|unplugged/i, 'Acoustic'], [/cover|翻唱/i, 'Cover']];
+const VERSION_RX = [[/伴奏|instrumental|karaoke|ktv|off ?vocal/i, 'Instrumental'], [/\blive\b|現場|现场|演唱會|演唱会|concert/i, 'Live'], [/remix|\bmix\b|\bDJ\b/i, 'Remix'], [/acoustic|不插電|不插电|unplugged/i, 'Acoustic'], [/\bcover\b|翻唱/i, 'Cover'], [/remaster/i,'Remastered']];
 const versionTag = t => { for (const [rx, name] of VERSION_RX) if (rx.test(t || '')) return name; return ''; };
 const DUET_RX = /^(?:\[[^\]]*\])+\s*[(（【\[]?\s*(?:男|女|合|M|F)\s*[)）】\]]?\s*[:： ]/m;
 const tagCls = t => /^(Word synced|Synced)$/.test(t) ? ' t-sync' : t === 'Lyrics only' ? ' t-manual' : '';   // green = scrolls by itself, amber = you tap along
@@ -766,15 +861,32 @@ $('#bGemSave').onclick = async () => {
 };
 $('#bReset').onclick = () => { if (!song) return; store.set(offKey(), 0); $('#offV').textContent = '0.0 s'; toast('Offset reset'); };
 /* ---------- song info: AI write-up of what it's about, translate lyrics ---------- */
-// Short AI write-up of the song's meaning (Pollinations: free, no key; anonymous use is rate-limited).
-// Grounded on the song's own lyrics so it doesn't invent a story.
+// Set only the deployed Worker origin here. Leave empty to use the original providers.
+const MEANING_ORIGIN = '';
+async function sharedMeaning(s) {
+  if (!MEANING_ORIGIN || !/^l[1-9]\d{0,11}$/.test(s.key)) return null;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(MEANING_ORIGIN+'/meaning/'+s.key.slice(1), {
+      signal:controller.signal, credentials:'omit', referrerPolicy:'no-referrer'
+    });
+    if (!response.ok) return null;
+    const {meaning} = await response.json();
+    return typeof meaning === 'string' && meaning.length >= 40 && meaning.length <= 1500 ? meaning : null;
+  } catch { return null; }
+  finally { clearTimeout(timeout); }
+}
+// Keep the URL-based fallback prompt short while sampling the beginning, middle and end.
 function aboutPrompt(s) {
-  const lyr = s.lines.filter(l => !l.credit).map(l => l.text).join(' / ').slice(0, 450);
-  return 'In 3 or 4 short sentences of simple English, explain what the song "' + simp(s.title) + '" by ' + (s.artist || 'unknown') +
-    ' is about and the feeling it expresses, for a karaoke singer who cannot read Chinese. Base it on these lyrics. No quotes from the lyrics, no markdown, no intro phrase. Lyrics: ' + lyr;
+  const lines = [...new Set(s.lines.filter(l => !l.credit).map(l => l.text))].join(' / ');
+  const mid = Math.floor(lines.length/2);
+  const lyr = lines.length <= 450 ? lines : [lines.slice(0,150),lines.slice(mid-75,mid+75),lines.slice(-150)].join(' … ');
+  return 'In 3 or 4 short sentences of simple English for a karaoke singer, explain what the narrator of "' + simp(s.title) +
+    '" is saying, to whom, and how the feelings change. Interpret imagery only if supported by the lyrics. No quotes, biography or markdown. Lyrics: ' + lyr;
 }
 async function aiAbout(s, onWait) {
-  const lyr = s.lines.filter(l => !l.credit).map(l => l.text).join(' / ').slice(0, 450);
+  // The shared service is tried separately so fallback results can be cached independently.
   const prompt = aboutPrompt(s);
   return aiText(prompt, onWait, t => t.length > 40 && t.length < 2000);
 }
@@ -836,7 +948,8 @@ function tapSize() { const b = $('#bTap'); if (b) b.classList.toggle('tb', !song
 function artistLine(a) { const z = simp(a || ''), py = pyText(z); return z + (py ? ' (' + py + ')' : ''); }
 async function singerZh(a, title) {
   a = (a || '').trim(); if (!a || [...a].some(isZh)) return '';
-  const ck = 'zhname.' + a; let zh = store.get(ck, null);
+  if (alias(a)) return alias(a);
+  const ck = 'zhname.' + a; let zh = store.get('itname.'+a,store.get(ck, null));
   if (zh == null) {
     // never let this hold up opening a song: give the free AI 8 seconds, then carry on without it
     const t = await Promise.race([aiText('What is the Chinese name of the singer or band "' + a + '"' + (title ? ', who sings "' + simp(title) + '"' : '') +
@@ -892,7 +1005,8 @@ async function aiInitials(q, onWait) {
   return out;
 }
 async function loadAbout(s) {
-  const key = 'about3.' + s.key, cached = store.get(key, null), box = $('#about');
+  const key = 'about4.' + s.key, sharedKey = 'meaning1.' + s.key, box = $('#about');
+  const cached = store.get(key,null), shared = store.get(sharedKey,null);
   const show = t => {
     box.innerHTML = t ? t.split(/\n+/).slice(0, 3).map(x => '<p>' + esc(x) + '</p>').join('') + '<p class="src">Written by AI from the lyrics, so it may not be exact.</p>'
                       : '<p class="muted">No write-up available for this song right now.</p><div class="two"><button class="btn ghost" id="bPuter">Try with Puter</button><button class="btn ghost" id="bGemKey">Add Gemini key</button></div><p class="note">Puter is free but asks you to sign in once. A Gemini key is free from Google and makes this faster.</p>';
@@ -904,8 +1018,16 @@ async function loadAbout(s) {
     };
     const bg = $('#bGemKey'); if (bg) bg.onclick = () => { openSettings(); setTimeout(() => $('#gemKey').focus(), 300); };
   };
-  if (cached) return show(cached);
-  box.innerHTML = '<p class="muted">Writing a short summary…</p>';
+  if (shared) return show(shared);
+  if (cached && (!MEANING_ORIGIN || Date.now()-store.get('attempt.'+s.key,0)<86400000)) return show(cached);
+  box.innerHTML = '<p class="muted">Reading the lyrics…</p>';
+  if (MEANING_ORIGIN) {
+    const meaning = await sharedMeaning(s);
+    if (meaning) store.set(sharedKey,meaning);
+    else store.set('attempt.'+s.key,Date.now());
+    if (song !== s) return;
+    if (meaning || cached) return show(meaning || cached);
+  }
   const t = await aiAbout(s, () => { if (song && song.key === s.key) box.innerHTML = '<p class="muted">The free AI is busy, trying again in a few seconds…</p>'; });
   if (t) store.set(key, t);
   if (song && song.key === s.key) show(t);
@@ -946,17 +1068,30 @@ $('#iTags').addEventListener('click', e => { if (e.target.closest('.tag')) open(
 /* ---------- browse events ---------- */
 const syncClear = () => { $('#bClear').hidden = !$('#q').value; };
 $('#q').addEventListener('input', () => {
-  syncClear(); searchSeq++; const q = $('#q').value.trim();
+  syncClear(); cancelSearch(); const q = $('#q').value.trim();
   if (!q) { $('#results').innerHTML = ''; return; }
   lastSugg = matchLocal(q);
   $('#results').innerHTML = lastSugg.length ? '<div class="sec">Suggestions</div>' + lastSugg.map(suggRow).join('') : (/^[a-z]{2,8}$/i.test(q.replace(/\s+/g, '')) ? INIT_HINT : '');
 });
-$('#bClear').onclick = () => { $('#q').value = ''; syncClear(); $('#results').innerHTML = ''; lastResults = []; $('#q').focus(); };
+$('#bClear').onclick = () => { cancelSearch(); $('#q').value = ''; syncClear(); $('#results').innerHTML = ''; lastResults = []; lastSugg = []; $('#q').focus(); };
 $('#fSearch').onsubmit = e => { e.preventDefault(); $('#q').blur(); doSearch($('#q').value); };
-$('#results').onclick = e => { const b = e.target.closest('.res'); if (!b) return; if (b.dataset.sugg != null) { openFromMeta(lastSugg[+b.dataset.sugg]); return; } const r = lastResults.find(x => String(x.id) === b.dataset.id); if (r) openRecord(recFromLrclib(r), lastResults.filter(x => x.trackName === r.trackName || x.artistName === r.artistName)); };
-$('#lists').onclick = e => { const b = e.target.closest('.res'); if (!b) return; const rec = store.get('song.' + b.dataset.key, null); if (rec) openRecord(rec); else toast('Not cached: search for it again'); };
+$('#results').onclick = e => {
+  const b = e.target.closest('.res'); if (!b) return;
+  if (b.dataset.sugg != null) return openFromMeta(lastSugg[+b.dataset.sugg]);
+  const r = lastResults.find(x => String(x.id) === b.dataset.id);
+  if (r) {
+    cancelSearch();
+    openRecord(recFromLrclib(r), lastResults.filter(x => sameSong(x,r.trackName)));
+  }
+};
+$('#lists').onclick = e => {
+  const b = e.target.closest('.res'); if (!b) return;
+  cancelSearch();
+  const rec = store.get('song.' + b.dataset.key, null);
+  if (rec) openRecord(rec); else toast('Not cached: search for it again');
+};
 $('#bHome').onclick = () => show('browse');
-$('#nowbar').onclick = () => show('sing');
+$('#nowbar').onclick = () => { cancelSearch(); show('sing'); };
 
 /* ---------- arriving from the Shortcut: ?title=&artist= ---------- */
 // The Shortcut opens a new Safari tab each time. If this tab came from the Shortcut and a ChàngAlong tab is waiting
@@ -987,22 +1122,23 @@ addEventListener('pageshow', takePending); addEventListener('focus', takePending
 addEventListener('storage', e => { if (e.key && e.key.endsWith('pending') && !document.hidden) takePending(); });
 for (const id of ['#bListen', '#bListen2']) $(id).addEventListener('click', () => store.set('listenAt', Date.now()));
 async function loadShortcutSong(title, artist, q) {
-  log('from shortcut', title, artist, q);
+  if (q) { $('#q').value=q; syncClear(); return doSearch(q); }
+  const seq = cancelSearch();
   $('#q').value = q || [title, artist].filter(Boolean).join(' '); syncClear();
   $('#results').innerHTML = '<p class="msg">Finding lyrics for “' + esc(title || q) + '”…</p>';
   try {
-    const step = m => { $('#results').innerHTML = '<div class="seeking"><span class="spin"></span><div><b>Looking for “' + esc(title || q) + '”</b><div class="muted">' + esc(m) + '</div></div></div>'; };
-    let list = q ? await searchQ(q) : await findByMeta(title, artist, step);
-    if (q && !list.length) list = await findVariants(q, '', step);
+    const step = m => { if (seq === searchSeq) $('#results').innerHTML = '<p class="msg">'+esc(m)+'</p>'; };
+    const list = await findByMeta(title, artist, step);
+    if (seq !== searchSeq) return;
     if (!list.length) { renderResults(list, title || q); return true; }
     renderResults(list, title || q);
-    if (!q && artist && !list.sure) {           // found the title, but not by the singer Shazam heard: let the user pick
-      $('#results').insertAdjacentHTML('afterbegin', '<p class="msg">Found “' + esc(title) + '”, but not by ' + esc(artist) + '. Pick the right version:</p>');
+    if (!list.sure) {
+      $('#results').insertAdjacentHTML('afterbegin', '<p class="msg">Select the correct recording for “' + esc(title) + '”.</p>');
       return true;
     }
     openRecord(recFromLrclib(list[0]), list);
     toast((list.ai ? 'Closest match: ' : 'Found ') + list[0].trackName);
-  } catch (e) { log('shortcut lookup failed', e); $('#results').innerHTML = '<p class="msg">Couldn’t reach the lyrics server. Check your connection, then search below.</p>'; }
+  } catch (e) { if (seq === searchSeq) $('#results').innerHTML = '<p class="msg">Couldn’t reach the lyrics server. Check your connection, then search below.</p>'; }
   return true;
 }
 

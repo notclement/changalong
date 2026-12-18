@@ -1,0 +1,93 @@
+// Offline fixtures. Run with node search.test.cjs [git-revision].
+const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
+const source = process.argv[2] ? require('node:child_process').execFileSync('git', ['show', process.argv[2]+':app.js'], {encoding:'utf8'}) : fs.readFileSync('app.js','utf8');
+const noop = () => {}, nodes = {};
+const element = id => nodes[id] ||= {addEventListener(event,fn){this[event]=fn},focus:noop,querySelectorAll:()=>[],insertAdjacentHTML:noop};
+const ctx = vm.createContext({console:{log:noop},addEventListener:noop,location:{},innerWidth:390,
+  document:{querySelector:element,querySelectorAll:()=>[],addEventListener:noop}, URLSearchParams,DOMException,AbortController,setTimeout,clearTimeout});
+ctx.window = ctx;
+for (const f of ['pinyin-pro','t2s','s2t','catalog']) vm.runInContext(fs.readFileSync('vendor/'+f+'.js','utf8'),ctx);
+let rows = [], requests = [], opened;
+ctx.reply = path => { requests.push(path); return rows };
+ctx.capture = r => opened=r;
+vm.runInContext(source.split('/* ---------- boot')[0]+
+  'api=window.reply; aiVariants=aiInitials=async()=>[]; itunesFind=async()=>null; singerZh=async()=>""; toast=()=>{}; openRecord=window.capture;'+
+  'window.test={matchLocal,findByMeta,prefs,doSearch,openFromMeta,results:()=>lastResults};}',ctx);
+const {matchLocal,findByMeta,prefs,doSearch,openFromMeta,results} = ctx.test;
+const catalog=ctx.KTV_CATALOG, tally={};
+function check(group,ok,label) {
+  const g=tally[group] ||= {pass:0,total:0};
+  g.total++; if(ok) g.pass++; else if(process.env.DEBUG) console.log('Miss',group,label);
+}
+const row=(trackName,artistName,id=1)=>({id,trackName,artistName,syncedLyrics:'[00:01]test',duration:200});
+async function match(group,t,a,expected,wrong) {
+  rows=[wrong,expected]; const list=await findByMeta(t,a);
+  check(group,list.sure && list[0].id===1,t);
+}
+async function main(){
+  for(const [group,items] of [['Mandarin',catalog.slice(0,20)],['Cantonese',catalog.filter(x=>x[2]).slice(0,15)]])
+    for(const [t,a] of items) check(group,matchLocal(t).some(e=>e.title===t&&e.artist===a),t);
+  prefs.script='orig';
+  for(const [t,a] of catalog.filter(([t])=>ctx.toTraditional(t)!==t).slice(0,15))
+    check('Traditional',matchLocal(ctx.toTraditional(t)).some(e=>e.title===t),t);
+  prefs.script='simp';
+  for(const [alias,a] of Object.entries({'Jay Chou':'周杰伦','JJ Lin':'林俊杰','Eason Chan':'陈奕迅','Jacky Cheung':'张学友','G.E.M.':'邓紫棋','Mayday':'五月天','A-Lin':'黄丽玲','Faye Wong':'王菲','Andy Lau':'刘德华','Jolin Tsai':'蔡依林'}))
+    await match('Aliases','歌曲',alias,row('歌曲',a),row('歌曲','其他',2));
+  for(const [q,t] of Object.entries({'qing tian':'晴天',qingtian:'晴天',qilixiang:'七里香',daoxiang:'稻香',gaobaiqiqiu:'告白气球',yequ:'夜曲',qinghuaci:'青花瓷',anjing:'安静',jiangnan:'江南',shinian:'十年',nnmat:'你那么爱她',qt:'晴天',qlx:'七里香',gbqq:'告白气球',qhc:'青花瓷'}))
+    check('Pinyin',matchLocal(q).some(e=>e.title===t),q);
+  for(const [t,a] of catalog.filter(x=>x[1].includes(' ')).slice(0,10))
+    await match('Duets',t,a.replace(' ',' & '),row(t,a),row(t,a.split(' ')[0],2));
+  for(const [t,a] of catalog.slice(0,10))
+    await match('Versions',t+' (Live)',a,row(t+' (Live)',a),row(t,a,2));
+  for(const [t,a,b,c] of [['爱','莫文蔚','他不爱我','莫文蔚'],['红','张国荣','红颜白发','张国荣'],['晴天','周杰伦','晴天','其他'],['晴天','周杰伦','晴天 (Live)','周杰伦'],['晴天','周杰伦','晴天','周杰伦 & 其他']]){
+    rows=[row(b,c)];check('No false open',!(await findByMeta(t,a)).sure,t);
+  }
+  console.table(tally);
+  const total=Object.values(tally).reduce((n,g)=>n+g.pass,0);
+  console.log(total+'/100 offline checks');
+  if(process.argv[2]) return;
+  assert.equal(total,100);
+  await interactions();
+}
+main().catch(e=>{console.error(e);process.exitCode=1});
+
+async function interactions(){
+  rows = [row('Hello','Adele'),row('Hello Again','Other',2),row('Hello','Adele',3)];
+  requests = [];
+  await doSearch('Hello');
+  assert.equal(results()[0].artistName,'Adele');
+  assert.equal(requests.length,1);
+  assert.equal(results().length,3);
+  assert.equal(nodes['#results'].innerHTML.match(/data-id=/g).length,2);
+  for(const q of ['晴天 Jay Chou','Jay Chou 晴天','周杰倫 晴天','晴天 周杰伦','qing tian']){
+    rows = [row('晴天','周杰伦'),row('晴天','Other',2)];
+    await doSearch(q);
+    assert.equal(results()[0]?.artistName,'周杰伦',q);
+  }
+  rows=[row('晴天','Other')];
+  await openFromMeta({title:'晴天',artist:'周杰伦'});
+  assert.equal(opened,undefined);
+  rows=[row('晴天','周杰伦')];
+  await openFromMeta({title:'晴天',artist:'Jay Chou'});
+  assert.equal(opened.artist,'周杰伦');
+  rows=[row('晴天','周杰伦'),{...row('晴天','周杰伦',2),duration:240}];
+  assert.equal((await findByMeta('晴天','周杰伦')).sure,false);
+  assert.equal((await findByMeta('晴天','周杰伦',null,240))[0].id,2);
+  rows.push(row('晴天','周杰伦',3));
+  assert.equal((await findByMeta('晴天','周杰伦')).sure,true);
+  let resolve, reject;
+  const delayed=()=>{rows=new Promise((res,rej)=>{resolve=res;reject=rej});return doSearch('旧歌')};
+  const old=delayed();
+  rows=[row('新歌','歌手')];
+  await doSearch('新歌');
+  resolve([row('旧歌','歌手')]); await old;
+  assert.equal(results()[0].trackName,'新歌');
+  const late=delayed();
+  nodes['#bClear'].onclick(); reject(Error('offline')); await late;
+  assert.equal(nodes['#results'].innerHTML,'');
+  requests=[]; rows=[];
+  await doSearch('找不到的歌曲');
+  assert.match(nodes['#results'].innerHTML,/No lyrics/);
+  assert.equal(new Set(requests).size,requests.length);
+  console.log('Search interactions passed');
+}
