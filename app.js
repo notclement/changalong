@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB or LyricPinyin, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.4';
+const VERSION = '1.3.5';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -341,9 +341,11 @@ function show(view) {
   requestAnimationFrame(refitAll);
   if (view === 'sing' && cur >= 0) requestAnimationFrame(() => scrollToLine(cur, true));
 }
+const manualChoices = new Map();
+const prefersManual = key => manualChoices.get(key) ?? store.get('manual.'+key,false);
 function resultRow(r, extra) {
   const synced = !!r.syncedLyrics;
-  if (r.sourceUrl && !extra) extra = 'LyricPinyin · Lyrics only';
+  if (r.sourceUrl && !extra) extra = 'LyricPinyin · ' + (prefersManual(r.id) ? 'Manual' : 'Estimated');
   return '<button class="res" data-id="' + esc(r.id) + '"><span class="art" data-t="' + esc(r.trackName || '') + '" data-a="' + esc(r.artistName || '') + '">' + esc(simp((r.trackName || '?').trim().charAt(0))) + '</span><span class="rm"><div class="t">' + esc(simp(r.trackName)) + '</div>' + tpRow(r.trackName) + '<div class="a">' + esc(withPy(r.artistName)) + (r.albumName ? ' · ' + esc(r.albumName) : '') + (r.duration ? ' · ' + fmt(r.duration) : '') + '</div></span><span class="badges"><span class="badge">' + (extra || (synced ? (/<\d+:\d+/.test(r.syncedLyrics) ? 'Word synced' : 'Synced') : 'Lyrics only')) + '</span>' + [versionTag(r.trackName + ' ' + (r.albumName || '')), DUET_RX.test(r.syncedLyrics || r.plainLyrics || '') ? 'Duet' : ''].filter(Boolean).map(t => '<span class="badge">' + t + '</span>').join('') + '</span></button>';
 }
 // Collapse identical-looking uploads here. Keep all IDs for Song Info.
@@ -389,11 +391,22 @@ function jsonp(url, ms = 6000) {
   });
 }
 const itSearch = async (term, country) => { const d = await jsonp('https://itunes.apple.com/search?entity=song&limit=10&country=' + country + '&term=' + encodeURIComponent(term)); return d ? d.results || [] : null; };
-// Find the song in Apple's catalogue. Shazam is Apple, so its names match the Singapore store; looking the same track up in the
-// Taiwan store gives the Chinese names (A Han → 周思涵). Returns { art, zhArtist } or null; cached per title+singer.
+// Use the same catalogue match for artwork, Chinese artist names and recording length.
+// Coalesce cover and duration lookups for the same recording.
+const applePending = new Map();
 async function itunesFind(title, artist) {
-  const k = 'it.' + squash(title) + '|' + squash(artist), c = store.get(k, undefined); if (c !== undefined) return c;
-  const pick = rs => rs.find(r => sameSong({ trackName: r.trackName }, title) && (!artist || sameSinger({ artistName: r.artistName }, [artist])));
+  const k = 'it2.' + squash(title) + '|' + squash(artist);
+  const cached = store.get(k,null);
+  if (cached) return cached;
+  if (!applePending.has(k)) {
+    const pending = appleTrack(title,artist,k).finally(()=>applePending.delete(k));
+    applePending.set(k,pending);
+  }
+  return applePending.get(k);
+}
+async function appleTrack(title,artist,k) {
+  const pick = rs => rs.find(r => sameSong(r,title) && versionTag(r.trackName)===versionTag(title)
+    && (!artist || sameSinger(r,[artist])));
   const term = (simplified(title) + ' ' + (artist || '')).trim();
   const country = [...String(artist || title)].some(isZh) ? 'TW' : 'SG';
   let rs = await itSearch(term,country); if (rs == null) return null;
@@ -405,8 +418,9 @@ async function itunesFind(title, artist) {
     const d = await jsonp('https://itunes.apple.com/lookup?country=TW&id=' + hit.trackId);
     const tw = d && d.results && d.results[0]; if (tw && [...(tw.artistName || '')].some(isZh)) zhArtist = simp(tw.artistName);
   } else if (hit) zhArtist = simp(hit.artistName);
-  const v = hit ? { art: (hit.artworkUrl100 || '').replace(/100x100bb/, '300x300bb'), zhArtist } : null;
-  store.set(k, v); log('itunes', title, artist, '→', v ? (zhArtist || 'found') : 'not found');
+  const v = hit ? { art: (hit.artworkUrl100 || '').replace(/100x100bb/, '300x300bb'), zhArtist,
+    duration: Number(hit.trackTimeMillis)/1000 || 0 } : null;
+  if (v) store.set(k,v);
   return v;
 }
 // Fill in album art on result/recent rows, a few at a time (Apple allows ~20 lookups a minute; results are cached).
@@ -605,7 +619,7 @@ function loadJyutping() {
 const VERSION_RX = [[/伴奏|instrumental|karaoke|ktv|off ?vocal/i, 'Instrumental'], [/\blive\b|現場|现场|演唱會|演唱会|concert/i, 'Live'], [/remix|\bmix\b|\bDJ\b/i, 'Remix'], [/acoustic|不插電|不插电|unplugged/i, 'Acoustic'], [/\bcover\b|翻唱/i, 'Cover'], [/remaster/i,'Remastered']];
 const versionTag = t => { for (const [rx, name] of VERSION_RX) if (rx.test(t || '')) return name; return ''; };
 const DUET_RX = /^(?:\[[^\]]*\])+\s*[(（【\[]?\s*(?:男|女|合|M|F)\s*[)）】\]]?\s*[:： ]/m;
-const tagCls = t => /^(Word synced|Synced)$/.test(t) ? ' t-sync' : t === 'Lyrics only' ? ' t-manual' : '';   // green = scrolls by itself, amber = you tap along
+const tagCls = t => /^(Word synced|Synced)$/.test(t) ? ' t-sync' : /^(Lyrics only|Estimated)$/.test(t) ? ' t-manual' : '';
 const tagHtml = list => list.filter(Boolean).map(t => '<span class="tag' + tagCls(t) + '">' + esc(t) + '</span>').join(' ');
 
 /* ---------- load a song ---------- */
@@ -622,6 +636,77 @@ function recordFromTrack(r) {
   return { key:keyOf(r), title:r.trackName, artist:r.artistName, album:r.albumName, dur:r.duration || 0,
     lrc:r.syncedLyrics || r.plainLyrics || '', sourceUrl:r.sourceUrl };
 }
+// Untimed tracks have no audio clock. Start from the listener's tap, using the
+// recording length when known and a syllable-based estimate when offline.
+function estimateLines(s, duration) {
+  const lines = s.lines, count = lines.length;
+  const labels = lines.map(l => l.text.replace(/[\s\p{P}]/gu,''));
+  const weights = lines.map(l => {
+    if (l.credit) return 0.35;
+    const syllables = l.u.reduce((n,u) => n + (u.zh ? 1 : Math.max(1,(u.h.match(/[aeiouy]+/gi)||[]).length)),0);
+    // Short phrases often contain held notes. Long phrases tend to be faster.
+    return 1.1 + Math.pow(Math.max(1,syllables),0.72);
+  });
+  const total = weights.reduce((a,b)=>a+b,0);
+  // A long return to an earlier verse near the middle often follows a break.
+  // Count runs, not individual recurring lines or adjacent chorus repeats.
+  let reprise = -1, best = 0;
+  for (let i=Math.ceil(count*0.31); i<count*0.69; i++) {
+    for (let j=0; j<=i-6; j++) {
+      if (!labels[i] || labels[i]!==labels[j] || (j && labels[i-1]===labels[j-1])) continue;
+      let n=1;
+      while (i+n<count && j+n<i && labels[i+n]===labels[j+n]) n++;
+      const score = Math.min(10,n)-Math.abs(i/count-0.5)*10;
+      if (n>=4 && score>best) { best=score; reprise=i; }
+    }
+  }
+  const plausible = Number.isFinite(duration) && duration>=count*0.85 && duration<=count*22 && duration<1800;
+  s.dur = plausible ? duration : Math.round(total*0.86);
+  const intro = Math.min(22, s.dur*0.075), outro = Math.min(19,s.dur*0.065);
+  const gap = reprise<0 ? 0 : Math.min(20,s.dur*0.065);
+  const unit = (s.dur-intro-outro-gap)/total;
+  let t = intro;
+  lines.forEach((l,i)=>{
+    if (i===reprise) t+=gap;
+    l.t = t;
+    t+=weights[i]*unit;
+    l.end = t-Math.min(0.15,weights[i]*unit*0.1);
+  });
+}
+
+// Never let a late catalogue response jump to a different lyric or another song.
+async function refineEstimate(s,rec) {
+  const meta = await itunesFind(s.title,s.artist);
+  if (s!==song || !meta?.duration || ended) return;
+  const time = now(), i = cur, l = s.lines[i];
+  const span = () => (s.lines[i+1]?.t ?? s.dur)-l.t;
+  const fraction = l ? Math.max(0,Math.min(0.999,(time+offset()-l.t)/span())) : 0;
+  estimateLines(s,meta.duration);
+  if (s.dur!==meta.duration) return;
+  s.record = {...rec,dur:s.dur};
+  cacheSong(s.record);
+  $('#tEnd').textContent=fmt(s.dur);
+  if (mode==='run') {
+    setTime(l ? l.t+fraction*span()-offset() : Math.min(time,s.lines[0].t));
+    if (s.anchor) s.anchor.clock += now()-time;
+  }
+}
+
+// A second deliberate tap, several lines later, measures the singer's pace.
+// Ignore skips, seeks and short intervals, and never adjust real LRC timestamps.
+function calibrate(s,i,time) {
+  const prev=s.anchor;
+  if (prev && i-prev.i>=3) {
+    const expected=s.lines[i].t-s.lines[prev.i].t;
+    const elapsed=(time-prev.clock)/s.speed;
+    const ratio=expected/elapsed;
+    if (elapsed>=8 && ratio>=0.72 && ratio<=1.38) {
+      s.speed=0.25*s.speed+0.75*ratio;
+    }
+  }
+  s.anchor={i,clock:s.lines[i].t-offset()};
+}
+
 function openRecord(rec, alts) {
   log('open', rec.key, rec.title, rec.artist);
   cacheSong(rec); rememberHistory(rec);
@@ -642,6 +727,15 @@ function openRecord(rec, alts) {
     const timedWords = u.length > 0 && u.every(x => x.tm);
     return { t: l.t, text, u, credit, v: credit ? null : voice, words: timedWords };
   });
+  song.record = rec;
+  song.canEstimate = !!rec.sourceUrl && !parsed.timed && song.lines.length>=2;
+  song.estimated = song.canEstimate && !prefersManual(song.key);
+  song.speed = 1;
+  if (song.estimated) {
+    song.timed = true;
+    estimateLines(song,rec.dur);
+    if (!rec.dur) refineEstimate(song,rec).catch(e=>log('Duration unavailable',e.name));
+  }
   song.wordSync = song.lines.some(l => l.words);
   song.duet = song.lines.some(l => l.v);
   song.names = Object.fromEntries(Object.entries(names).map(([n, v]) => [v, n]));
@@ -657,17 +751,17 @@ function openRecord(rec, alts) {
     // Sung straight into the next line: fill the whole gap (held notes, a long 啊… at the start).
     // Followed by a pause: sweep at the song's pace, then wait.
     const need = l.u.length * song.rate * 1.15 + 0.3;
-    l.end = l.words ? Math.max(l.t + 0.3, l.u.at(-1).tm[1]) : l.t + Math.max(0.6, gap < need * 1.8 ? gap - 0.15 : Math.min(need, 7));
+    if (!song.estimated) l.end = l.words ? Math.max(l.t + 0.3, l.u.at(-1).tm[1]) : l.t + Math.max(0.6, gap < need * 1.8 ? gap - 0.15 : Math.min(need, 7));
     // Uneven sweep: interjections (啊, 哦, oh…) and the last syllable are usually held longer.
     l.w = l.u.map((u, k) => (INTERJ.test(u.h) ? 3 : 1) * (k === l.u.length - 1 ? 1.6 : 1));
     l.cum = []; l.W = l.w.reduce((a, w, k) => (l.cum[k] = a, a + w), 0);
   });
   // Lines that start after a pause (intro, instrumental, long breath) get a 3-2-1 dot countdown.
-  song.lines.forEach((l, i) => { const p = song.lines[i - 1]; l.lead = song.timed && !l.credit && (!p || p.credit ? (l.t >= 2.5) : (l.t - p.end >= 3.5)); });
+  song.lines.forEach((l, i) => { const p = song.lines[i - 1]; l.lead = song.timed && !song.estimated && !l.credit && (!p || p.credit ? (l.t >= 2.5) : (l.t - p.end >= 3.5)); });
   log('rate', song.rate.toFixed(2), 's/syllable');
   if (song.timed && !song.dur) song.dur = song.lines.at(-1).t + 10;
   setLine($('#sT'), esc(simp(song.title) || 'Lyrics'));
-  const syncTag = !song.timed ? 'Lyrics only' : song.wordSync ? 'Word synced' : 'Synced';
+  const syncTag = song.estimated ? 'Estimated' : !song.timed ? 'Lyrics only' : song.wordSync ? 'Word synced' : 'Synced';
   setLine($('#sA'), esc(artistLine(song.artist)));
   const tags = [lang === 'zh' ? (song.yue ? 'Cantonese' : '') : LANG_TAG[lang], syncTag, song.duet ? 'Duet' : '', versionTag(song.title + ' ' + (song.album || '')), song.toSimp ? '繁→简' : ''];
   if (song.sourceUrl) tags.push('LyricPinyin');
@@ -683,7 +777,10 @@ function openRecord(rec, alts) {
   requestAnimationFrame(() => scrollToLine(0, true));
   if (song.timed) { mode = 'wait'; running = false; base = 0; banner('wait'); }
   else { mode = 'tap'; running = false; go(0); fillLine(0); banner(''); }
-  $('#tapL').textContent = song.timed ? 'Tap' : 'Next'; $('#tapH').textContent = song.timed ? 'Tap when the next line starts' : 'Show the next line'; tapSize();
+  $('#tapL').textContent = song.timed ? 'Tap' : 'Next';
+  $('#tapH').textContent = song.estimated ? 'Tap once as singing starts' : song.timed ? 'Tap when the next line starts' : 'Show the next line';
+  $('#bTap').setAttribute('aria-label',$('#tapH').textContent);
+  applyPrefs();
   show('sing'); renderLists();
   if (!song.lines.length) banner('This entry has no lyric lines.');
 }
@@ -732,9 +829,14 @@ function banner(what) {
   if (what === 'wait') what = '';
   b.className = 'banner'; b.innerHTML = what || '';
 }
-const now = () => running ? base + (performance.now() - t0) / 1000 : base;
+const now = () => running ? base + (performance.now() - t0) / 1000 * (song?.speed || 1) : base;
 function setTime(t) { base = t; t0 = performance.now(); }
-function startAt(t) { setTime(t); running = true; setPaused(false); ended = false; mode = 'run'; banner(''); applyPrefs(); follow = true; $('#bBack').classList.remove('show'); }
+function startAt(t) {
+  if (song.estimated && mode!=='run') {
+    $('#tapH').textContent='Tap for next line';
+    $('#bTap').setAttribute('aria-label',$('#tapH').textContent);
+  }
+  setTime(t); running = true; setPaused(false); ended = false; mode = 'run'; banner(''); applyPrefs(); follow = true; $('#bBack').classList.remove('show'); }
 const ovKeyFor = k => 'ov.' + k + (yueOn ? '.yue' : '');
 const offKey = () => 'off.' + song.key;
 const offset = () => song ? store.get(offKey(), 0) : 0;
@@ -744,8 +846,8 @@ function tick() {
     let t = now();
     if (t > song.dur && !ended) { ended = true; running = false; base = song.dur; banner('Song finished · tap <b>Next song</b> to listen again'); log('ended'); }
     t = Math.min(t, song.dur);
-    let i = -1; for (let k = 0; k < song.lines.length; k++) { if (song.lines[k].t <= t + offset()) i = k; else break; }
     const tt = t + offset();
+    let i = -1; for (let k = 0; k < song.lines.length; k++) { if (song.lines[k].t <= tt) i = k; else break; }
     if (i !== cur) go(i);
     const l = song.lines[i], el = $('#stage').children[i];
     if (l && el) {
@@ -770,7 +872,7 @@ function tick() {
       const nv = nx && nx.v, turnSoon = nv && (!l || l.v !== nv) && nx.t - tt <= 5;
       const who = nv ? '<b class="c-' + nv + '">' + esc(VOICES[nv].tag + ' ' + ((song.names && song.names[nv]) || VOICES[nv].label)) + '</b>' : '';
       if (paused) banner('Paused · tap <b>▶</b> to carry on');
-      else if (nx && (i < 0 || tt > l.end) && nx.t - tt > 0.3) banner((i < 0 ? 'Intro' : 'Instrumental') + ' · ' + (who ? who + ' in ' : 'next line in ') + '<b>' + Math.ceil(nx.t - tt) + 's</b>');
+      else if (nx && (i < 0 || tt > l.end) && nx.t - tt > 0.3) banner(song.estimated ? 'Estimated pause · tap a line to resume early' : (i < 0 ? 'Intro' : 'Instrumental') + ' · ' + (who ? who + ' in ' : 'next line in ') + '<b>' + Math.ceil(nx.t - tt) + 's</b>');
       else if (turnSoon) banner(who + ' next' + (nx.t - tt > 1 ? ' · <b>' + Math.ceil(nx.t - tt) + 's</b>' : ''));
       else banner('');
     }
@@ -805,6 +907,13 @@ $('#bAhead').onclick = () => nudge(-0.5);
 function syncToLine(i) {
   const l = song.lines[i]; if (!l) return;
   if (!song.timed) { go(i); fillLine(i); return; }
+  if (song.estimated) {
+    calibrate(song,i,now());
+    startAt(l.t-offset());
+    go(i);
+    toast('Tap any line to adjust · Manual in Settings');
+    return;
+  }
   startAt(l.t - offset() + 0.25); go(i); toast('Synced to line ' + (i + 1)); log('sync to line', i, l.t);
 }
 $('#bTap').onclick = () => {
@@ -849,7 +958,7 @@ document.addEventListener('pointerdown', e => { if (!e.target.closest('#pop')) $
 
 // seek + manual scroll
 const seek = $('#seek');
-seek.oninput = () => { if (!song) return; seeking = true; startAt(seek.value / 1000 * song.dur); $('#tNow').textContent = fmt(now()); };
+seek.oninput = () => { if (!song) return; song.anchor=null; seeking = true; startAt(seek.value / 1000 * song.dur); $('#tNow').textContent = fmt(now()); };
 seek.onchange = () => { seeking = false; };
 const pauseFollow = () => { if (!song || mode !== 'run') return; follow = false; followT = performance.now() + 5000; $('#bBack').classList.add('show'); };
 $('#stage').addEventListener('wheel', pauseFollow, { passive: true });
@@ -883,13 +992,39 @@ for (const sh of document.querySelectorAll('.sheet')) {
   sh.addEventListener('touchend', end); sh.addEventListener('touchcancel', end);
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeAll(); $('#pop').classList.remove('show'); } });
-const openSettings = () => { $('#sungRow').hidden = !(song && song.lang === 'zh'); for (const b of document.querySelectorAll('#segSung button')) b.setAttribute('aria-pressed', (b.dataset.v === 'yue') === !!(song && song.yue)); $('#offRow').hidden = !(song && song.timed); $('#offV').textContent = offset().toFixed(1) + ' s'; open('#shSet'); };
+const openSettings = () => {
+  $('#autoRow').hidden = !song?.canEstimate;
+  for (const b of document.querySelectorAll('#segAuto button')) b.setAttribute('aria-pressed',(b.dataset.v==='auto')===!!song?.estimated);
+  $('#sungRow').hidden = !(song && song.lang === 'zh');
+  for (const b of document.querySelectorAll('#segSung button')) b.setAttribute('aria-pressed', (b.dataset.v === 'yue') === !!(song && song.yue));
+  $('#offRow').hidden = !(song && song.timed); $('#offV').textContent = offset().toFixed(1) + ' s'; open('#shSet');
+};
+$('#segAuto').onclick = e => {
+  const b=e.target.closest('button');
+  if (!b || !song?.canEstimate || (b.dataset.v==='auto')===song.estimated) return;
+  const rec=song.record, i=cur;
+  manualChoices.set(song.key,b.dataset.v==='manual');
+  store.set('manual.'+song.key,b.dataset.v==='manual');
+  closeAll();
+  openRecord(rec,song.alts);
+  if (i>=0) syncToLine(i);
+};
 $('#bSet1').onclick = openSettings; $('#bSet2').onclick = openSettings;
 $('#segMode').onclick = e => { const b = e.target.closest('button'); if (!b) return; prefs.mode = b.dataset.v; store.set('mode', prefs.mode); applyPrefs(); if (cur >= 0) scrollToLine(cur, true); };
 $('#segSkin').onclick = e => { const b = e.target.closest('button'); if (!b) return; prefs.skin = b.dataset.v; store.set('skin', prefs.skin); applyPrefs(); };
 function reopenKeep() {
-  if (!song) return; const keep = { t: now(), mode, alts: song.alts }; const rec = store.get('song.' + song.key, null); if (!rec) return;
-  const resume = () => { if (keep.mode === 'run' && song && song.key === rec.key && mode !== 'run') startAt(keep.t); };
+  if (!song) return;
+  const keep = { t: now(), mode, alts: song.alts, speed:song.speed, paused, cur, ended };
+  const rec = song.record;
+  const resume = () => {
+    if (song?.key!==rec.key || mode==='run') return;
+    if (keep.mode==='tap') syncToLine(keep.cur);
+    if (keep.mode==='run' && !keep.ended) {
+      song.speed=keep.speed;
+      startAt(keep.t);
+      if (keep.paused) { running=false; setPaused(true); }
+    }
+  };
   const r = openRecord(rec, keep.alts);
   if (r && r.then) r.then(resume); else resume();
 }

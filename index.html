@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.3.4">
+<link rel="stylesheet" href="app.css?v=1.3.5">
 </head>
 <body>
 <div class="app">
@@ -68,7 +68,12 @@
 
 <div class="veil" id="veil"></div>
 
-<section class="sheet" id="shSet" aria-label="Settings"><div class="grab"></div><h2>Display</h2>
+<section class="sheet" id="shSet" aria-label="Settings"><div class="grab"></div><h2>Settings</h2>
+  <div id="autoRow" hidden>
+    <h3>LyricPinyin timing for this song</h3>
+    <div class="seg" id="segAuto"><button data-v="auto">Auto-scroll</button><button data-v="manual">Manual</button></div>
+    <p class="note">Auto-scroll estimates the timing. Tap the line being sung to adjust. Manual waits for you to tap Next. Saved per song.</p>
+  </div>
   <h3>Highlight</h3><div class="seg" id="segHl"><button data-v="sweep">Sweep across words</button><button data-v="line">Whole line</button></div><p class="note">Whole line lights up the line being sung at once, for songs whose word timing feels off.</p>
   <h3>Text size</h3><div class="row sizer"><button class="szb" id="bSzDn" aria-label="Smaller text">A</button><input type="range" id="size" min="24" max="60" step="2" aria-label="Text size"><button class="szb bigA" id="bSzUp" aria-label="Bigger text">A</button><span class="sample" id="sizeV"></span></div>
   <h3>Show</h3><div class="seg" id="segMode"><button data-v="m-both">汉字 + pinyin</button><button data-v="m-py">Pinyin only</button></div>
@@ -112,10 +117,11 @@
 </section>
 
 <section class="sheet" id="shInfo" aria-label="What the tags mean"><div class="grab"></div><h2>What the tags mean</h2>
-  <p class="note">Tags sit under the singer's name. The green or amber one tells you how the lyrics are timed: green scrolls by itself, amber means you tap along. That depends on the lyrics file, not on the app.</p>
+  <p class="note">Green tags indicate timestamps supplied with the lyrics. Amber tags indicate estimated or manual timing.</p>
   <dl class="tags">
     <dt><span class="tag t-sync">Word synced</span></dt><dd>Every word has its own start time. The highlight follows the real rhythm: it lingers on held notes and speeds through fast parts. Best experience.</dd>
     <dt><span class="tag t-sync">Synced</span></dt><dd>Only each line has a start time. Lines appear exactly on time; inside a line the highlight follows the song's pace, so it may not match every long or quick note.</dd>
+    <dt><span class="tag t-manual">Estimated</span></dt><dd>Tap the line being sung once to start auto-scroll. Tap again if it drifts, or choose Manual in Settings.</dd>
     <dt><span class="tag t-manual">Lyrics only</span></dt><dd>No timing at all. Tap <b>Next</b> (bottom right) as you sing to move along.</dd>
   </dl>
   <h3>Other tags</h3>
@@ -142,11 +148,11 @@
 <div class="pop" id="pop"><p>Reading for <b id="popH"></b></p><div class="chips" id="popC"></div></div>
 <div class="toast" id="toast" role="status"></div>
 
-<script src="vendor/pinyin-pro.js?v=1.3.4"></script>
-<script src="vendor/t2s.js?v=1.3.4"></script>
-<script src="vendor/s2t.js?v=1.3.4"></script>
-<script src="vendor/ko-rom.js?v=1.3.4"></script>
-<script src="vendor/catalog.js?v=1.3.4"></script>
-<script src="app.js?v=1.3.4"></script>
+<script src="vendor/pinyin-pro.js?v=1.3.5"></script>
+<script src="vendor/t2s.js?v=1.3.5"></script>
+<script src="vendor/s2t.js?v=1.3.5"></script>
+<script src="vendor/ko-rom.js?v=1.3.5"></script>
+<script src="vendor/catalog.js?v=1.3.5"></script>
+<script src="app.js?v=1.3.5"></script>
 </body>
 </html>

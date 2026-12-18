@@ -39,7 +39,7 @@ console.log('Worker tests passed');
 
 const entry = {id:{$t:'test.post-1234567891234567890'},title:{$t:'Xu Jianqiu 徐剑秋 - Test 我的世界可以没有你【English】'},
   link:[{rel:'alternate',href:'https://www.lyricpinyin.com/2025/09/test.html'}],
-  content:{$t:'<p>中文第一行<br>English<br>歌词 Lyrics：<br>徐剑秋<br>我的世界可以没有你<br>作曲：作曲人<br>第一行<br>第二行<br><script>忽略这行</script>第三行<br>第四行</p>'}};
+  content:{$t:'<p>中文第一行<br>English<br>💞🎤歌词 Lyrics：💞<br>徐剑秋<br>我的世界可以没有你<br>作曲：作曲人<br>第一行<br>第二行<br><script>忽略这行</script>第三行<br>第四行</p>'}};
 globalThis.fetch = async url=>{
   assert.ok(url.startsWith('https://www.lyricpinyin.com/feeds/posts/'));
   return Response.json(url.includes('summary')?{feed:{entry:[entry]}}:{entry});

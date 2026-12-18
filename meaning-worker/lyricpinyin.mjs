@@ -32,7 +32,7 @@ export function extractLines(html, track) {
     .replace(/&nbsp;|&#160;/gi,' ').replace(/&amp;/g,'&').replace(/&#39;/g,"'").replace(/&quot;/g,'"')
     .split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
   // Prefer the standalone Hanzi section over the interleaved translation.
-  const section = lines.findIndex(x=>/^(?:歌词|歌詞|中文歌词|中文歌詞|汉字|漢字)\s*(?:Lyrics|Hanzi)?\s*[:：]?$/i.test(x));
+  const section = lines.findLastIndex(x=>/^(?:歌词|歌詞|中文歌词|中文歌詞|汉字|漢字)\s*(?:Lyrics|Hanzi)?$/i.test(x.replace(/^[^\p{L}]+|[^\p{L}]+$/gu,'')));
   const result = [];
   for (const line of lines.slice(section+1)) {
     if (/^(?:makna lagu|vocabulary|arti kata|pinyin|terjemahan|translation|kosakata|词汇|詞彙|歌曲解析|歌曲含义|注释)\b/i.test(line)) break;

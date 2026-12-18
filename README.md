@@ -74,6 +74,9 @@ Made by [Clement](https://www.linkedin.com/in/clementsg).
 
 ## Changelog
 
+**1.3.5**
+- LyricPinyin auto-scroll estimates line timing from the lyrics and the recording length when available. Tap the line being sung to start or correct drift. Choose Manual in Settings to use Next again. The choice is saved per song.
+
 **1.3.4**
 - When LRCLIB has no matching Chinese title, ChàngAlong checks [LyricPinyin](https://www.lyricpinyin.com/) for an exact match. Tap Next to advance through untimed lyrics. Song Info links to the original page.
 - Recognise the bilingual title and Shazam artist names for 飛蛾與蝴蝶 (Chasing the Light).
