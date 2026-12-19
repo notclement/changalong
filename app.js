@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, AMLL, LyricPinyin or StreetVoice, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.19';
+const VERSION = '1.3.20';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -21,9 +21,10 @@ function detectLang(t) {
   if (kana >= 3 || (kana && kana * 4 >= han)) return 'ja';
   if (hangul && hangul >= han) return 'ko';
   if (han && han >= letters * 0.25) return 'zh';
+  if (letters && /[\u0300-\u036fđĐăĂơƠưƯạ-ỹ]/u.test(t) && window.Vietnamese?.detect(t)) return 'vi';
   return letters ? 'other' : 'zh';
 }
-const LANG_TAG = { th: 'Thai · romanised', ja: 'Japanese', ko: 'Korean · romanised', other: 'No pinyin' };
+const LANG_TAG = { vi:'Vietnamese', th: 'Thai · romanised', ja: 'Japanese', ko: 'Korean · romanised', other: 'No pinyin' };
 const log = (...a) => console.log('[changalong v' + VERSION + ']', new Date().toISOString().slice(5, 19).replace('T', ' '), '|', ...a);
 const store = {
   get(k, d) { try { const v = localStorage.getItem('pk.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -36,7 +37,7 @@ let song = null;          // {key,title,artist,album,dur,timed,lines,alts}
 let mode = 'idle';        // idle | wait | run | tap
 let cur = -1, base = 0, t0 = 0, running = false, ended = false, follow = true, followT = 0, seeking = false;
 let lastResults = [], paused = false, yueOn = false, lastPrep = -1;
-const prefs = { mode: store.get('mode', 'm-both') === 'm-py' ? 'm-py' : 'm-both', size: store.get('size2', Math.round(Math.min(60, Math.max(34, Math.min(innerWidth, 900) / 10)))), script: store.get('script', 'simp'), hl: store.get('hl', 'sweep'), skin: store.get('skin', 'dark'), translations: store.get('translations',false) === true };
+const prefs = { vi:store.get('vi',false)===true, mode: store.get('mode', 'm-both') === 'm-py' ? 'm-py' : 'm-both', size: store.get('size2', Math.round(Math.min(60, Math.max(34, Math.min(innerWidth, 900) / 10)))), script: store.get('script', 'simp'), hl: store.get('hl', 'sweep'), skin: store.get('skin', 'dark'), translations: store.get('translations',false) === true };
 
 /* ---------- LRC + pinyin ---------- */
 // Returns lines with optional per-character times (ct) from enhanced LRC word tags: [00:12.00]<00:12.00>你<00:12.40>好<00:13.00>
@@ -120,7 +121,8 @@ function toWords(text, ct, lang) {
     for (const pc of pieces) {
       const n = [...pc].length, a = ct ? ct[idx] : null, b = ct ? ct[idx + n - 1] : null;
       const ko = HANGUL.test(pc) && window.romanizeKo;              // Korean: romanisation under each word, like pinyin
-      units.push({ h: pc, p: ko ? window.romanizeKo(pc) : '', zh: false, tx: !ko, ko: !!ko, tm: a && b ? [a[0], b[1]] : null }); idx += n;
+      const vi=lang==='vi' && !ko ? window.Vietnamese.read(pc) : '';
+      units.push({ h: pc, p: ko ? window.romanizeKo(pc) : vi, zh: false, tx: !ko && !vi, vi:!!vi, ko: !!ko, tm: a && b ? [a[0], b[1]] : null }); idx += n;
     }
   }
   return units;
@@ -348,6 +350,14 @@ const cleanT = s => String(s || '').replace(languageLabel,'').replace(/\s*(?:[-�
   .replace(/[（(\[【]([^）)\]】]*)[）)\]】]/g, (all, tag) =>
   versionTag(tag) || /^(?:official (?:music )?video|hd|mv)$/i.test(tag.trim()) ? '' : all)
   .replace(/\s+[-–]\s*(live\b|remaster\w*|伴奏|ktv\b|remix\b).*$/i, '').trim();
+// A bilingual parenthetical is useful for display and manual search only.
+function popNames(value) {
+  const text=String(value||'').normalize('NFKC').trim();
+  const pair=text.match(/^([^()]+?)\s*\(([^()]+)\)$/);
+  if(!pair || !pair.slice(1).some(v=>/^[가-힣\s]+$/.test(v)) ||
+     !pair.slice(1).some(v=>/^[a-z0-9 .'!-]+$/i.test(v)))return [text];
+  return [text,...pair.slice(1).map(v=>v.trim())];
+}
 const sameSong = (r,t) => !!cleanT(t) && squash(cleanT(r.trackName)) === squash(cleanT(t));
 
 // Only the supplied metadata and verified aliases authorize opening a recording.
@@ -728,7 +738,17 @@ async function suggestSinger(title,artist,list,query,onStep) {
   return choices;
 }
 
-async function findByMeta(title, artist, onStep, duration) {
+async function findByMeta(title, artist, onStep, duration, music) {
+  let linkedSeconds;
+  const linked=music && !duration ? shortcutDuration(music,title,artist).then(value=>linkedSeconds=value) : null;
+  // One shared wait budget for optional metadata, only on ambiguous cuts.
+  let deadline;
+  async function resolveCut(task){
+    deadline??=Date.now()+450;
+    let timer;
+    try{return await Promise.race([task,new Promise(done=>{timer=setTimeout(done,Math.max(0,deadline-Date.now()))})]);}
+    finally{clearTimeout(timer);}
+  }
   ({title,artist} = songLabel(title,artist));
   const T = cleanT(title), A = (artist || '').trim(), names = A ? [A] : [];
   const pool = new Map(), query = makeSearch(), enc = encodeURIComponent;
@@ -745,6 +765,11 @@ async function findByMeta(title, artist, onStep, duration) {
   // credit in the retry list for releases indexed under the English name.
   const primary=zhPart(title) && translated ? translated : A;
   if (title && primary) add(rank(await query.raw('/search?track_name='+enc(title)+'&artist_name='+enc(primary))));
+  if(linked){
+    duration=linkedSeconds;
+    if(!duration && pool.size && !ordered().sure)duration=await resolveCut(linked);
+    query.check();
+  }
   const lookup=ordered().matched ? null : artistCredit(title,A);
   if (!ordered().sure || lyricLang(ordered()[0])==='zh') {
     const meta=await localized;
@@ -770,6 +795,18 @@ async function findByMeta(title, artist, onStep, duration) {
     ![...T].some(isZh) && lyricLang(initial[0])==='other');
   if (checkLanguage && T && !versionTag(title)) {
     try { add(await query(T)); } catch { query.check(); }
+  }
+  if(!ordered().matched && A && !versionTag(title) && !edition(title)){
+    const chart=popEntry(title+' '+A);
+    if(chart?.kt && [chart.title,chart.kt].some(t=>squash(t)===squash(title)) &&
+       [chart.artist,chart.ka].some(a=>squash(a)===squash(A))){
+      const alt=squash(chart.title)===squash(title) && squash(chart.artist)===squash(A) ?
+        [chart.kt,chart.ka] : [chart.title,chart.artist];
+      const candidates=await query(alt.join(' '));
+      const local=orderMatches(candidates,alt[0],[alt[1]],duration);
+      if(local.matched && local[0].syncedLyrics)return local;
+      add(candidates);
+    }
   }
   await regionalRetry(pool,title,A,query);
   if (needsCredit(title,A) && !ordered().matched) {
@@ -800,6 +837,27 @@ async function findByMeta(title, artist, onStep, duration) {
   await supplement(pool,title,credit?.zh || A,names,query,onStep);
   query.check();
   let choices=pool.size && !duration && !credit ? preferChinese(ordered(),title,names) : ordered();
+  // A duplicated LRC can be tagged with several incompatible lengths.
+  // Require one catalogue cut and matching vocal timelines near that duration.
+  if(!duration && !credit && A && !choices.sure && choices.matched && !versionTag(title) && !edition(title)){
+    const copies=choices.filter(r=>r.syncedLyrics && r.duration>0 && sameSong(r,title) &&
+      sameSinger(r,[A]) && !versionTag(r.trackName+' '+r.albumName) && !edition(r.trackName) && !r.regionalHint);
+    if(copies.length>=2 && new Set(copies.map(r=>r.duration)).size>1){
+      const meta=linkedSeconds ? {uniqueCut:true,duration:linkedSeconds} :
+        deadline && Date.now()>=deadline ? null : await resolveCut(boundedApple(title,A));
+      query.check();
+      if(meta?.uniqueCut && meta.duration>0){
+        const near=copies.filter(r=>Math.abs(r.duration-meta.duration)<=3);
+        const timeline=r=>parseLRC(r.syncedLyrics).lines.filter(l=>l.t!=null && !CREDIT.test(l.text)).map(l=>[l.t,squash(l.text)]);
+        const first=near.length && timeline(near[0]);
+        if(near.length>=2 && first.length>=8 && first.at(-1)[0]<=meta.duration &&
+          near.every(r=>JSON.stringify(timeline(r))===JSON.stringify(first))){
+          const resolved=orderMatches(choices,title,names,meta.duration);
+          if(resolved.sure && near.includes(resolved[0]))choices=resolved;
+        }
+      }
+    }
+  }
   if(!credit)choices=await suggestSinger(title,A,choices,query,onStep);
   const recovered=await recoverTitle(title,A,choices,query,onStep);
   if (pool.size || recovered.length || recovered.hint) return recovered;
@@ -861,6 +919,9 @@ function show(view) {
 }
 const manualChoices = new Map();
 const prefersManual = key => manualChoices.get(key) ?? store.get('manual.'+key,false);
+function displayAlbum(r) {
+  return String(r.albumName||'').replace(/^(.+?)\s+\(\1\)$/i,'$1');
+}
 function resultRow(r, extra) {
   const synced = !!r.syncedLyrics;
   if (!extra && r.sourceUrl && String(r.id).startsWith('s'))
@@ -868,13 +929,13 @@ function resultRow(r, extra) {
   if (!extra && r.sourceUrl && r.syncedLyrics) extra=/<\d+:\d+/.test(r.syncedLyrics)?'AMLL · Word synced':'AMLL · Synced';
   if (!extra && edition(r.trackName)) extra=edition(r.trackName)+' · '+(synced?'Synced':'Lyrics only');
   if (r.sourceUrl && !extra) extra = 'LyricPinyin · ' + (prefersManual(r.id) ? 'Manual' : 'Estimated');
-  return '<button class="res" data-id="' + esc(r.id) + '"><span class="art" data-t="' + esc(r.trackName || '') + '" data-a="' + esc(r.artistName || '') + '">' + esc(simp((r.trackName || '?').trim().charAt(0))) + '</span><span class="rm"><div class="t">' + esc(simp(r.trackName)) + '</div>' + tpRow(r.trackName) + '<div class="a">' + esc(withPy(r.artistName)) + (r.albumName ? ' · ' + esc(r.albumName) : '') + (r.duration ? ' · ' + fmt(r.duration) : '') + '</div></span><span class="badges"><span class="badge">' + (extra || (synced ? (/<\d+:\d+/.test(r.syncedLyrics) ? 'Word synced' : 'Synced') : 'Lyrics only')) + '</span>' + [versionTag(r.trackName + ' ' + (r.albumName || '')), DUET_RX.test(r.syncedLyrics || r.plainLyrics || '') ? 'Duet' : ''].filter(Boolean).map(t => '<span class="badge">' + t + '</span>').join('') + '</span></button>';
+  return '<button class="res" data-id="' + esc(r.id) + '"><span class="art" data-t="' + esc(r.trackName || '') + '" data-a="' + esc(r.artistName || '') + '">' + esc(simp((r.trackName || '?').trim().charAt(0))) + '</span><span class="rm"><div class="t">' + esc(simp(r.trackName)) + '</div>' + tpRow(r.trackName) + '<div class="a">' + esc(withPy(r.artistName)) + (r.albumName ? ' · ' + esc(displayAlbum(r)) : '') + (r.duration ? ' · ' + fmt(r.duration) : '') + '</div></span><span class="badges"><span class="badge">' + (extra || (synced ? (/<\d+:\d+/.test(r.syncedLyrics) ? 'Word synced' : 'Synced') : 'Lyrics only')) + '</span>' + [versionTag(r.trackName + ' ' + (r.albumName || '')), DUET_RX.test(r.syncedLyrics || r.plainLyrics || '') ? 'Duet' : ''].filter(Boolean).map(t => '<span class="badge">' + t + '</span>').join('') + '</span></button>';
 }
 // Collapse identical-looking uploads here. Keep all IDs for Song Info.
 function resultRows(list, limit) {
   const seen = new Set(), rows = [];
   for (const r of list) {
-    const key = [squash(r.trackName),singerKey(r.artistName),squash(r.albumName),fmt(r.duration),
+    const key = [squash(r.trackName),singerKey(r.artistName),squash(displayAlbum(r)),fmt(r.duration),
       !!r.syncedLyrics, /<\d+:\d+/.test(r.syncedLyrics), DUET_RX.test(r.syncedLyrics || r.plainLyrics)].join('\n');
     if (seen.has(key)) continue;
     seen.add(key);
@@ -935,7 +996,8 @@ async function appleTrack(title,artist,k) {
   const pick = rs => rs.find(r => sameSong(r,title) && versionTag(r.trackName)===versionTag(title) && edition(r.trackName)===edition(title)
     && (!artist || sameSinger(r,[artist])));
   const term = (simplified(title) + ' ' + (artist || '')).trim();
-  const country = zhPart(title) ? 'TW' : 'SG';
+  const mixedCredit=zhPart(artist) && /[a-z]/i.test(artist);
+  const country = zhPart(title) && !mixedCredit ? 'TW' : 'SG';
   let rs = await itSearch(term,country); if (rs == null) return null;
   let hit = pick(rs);
   // If the edge catalog is unavailable, independently pair the browser's
@@ -964,6 +1026,7 @@ async function appleTrack(title,artist,k) {
     }
   }
   const v = hit ? { trackId:hit.trackId, artistId:hit.artistId, art: (hit.artworkUrl100 || '').replace(/100x100bb/, '300x300bb'), zhArtist, zhTitle,
+    uniqueCut: rs.every(r=>!pick([r]) || Math.abs(r.trackTimeMillis-hit.trackTimeMillis)<=3000),
     duration: Number(hit.trackTimeMillis)/1000 || 0 } : null;
   if (v) store.set(k,v);
   return v;
@@ -997,6 +1060,7 @@ function buildLocal() {
   };
   for (const h of store.get('hist', [])) add(h.title, h.artist, { key: h.key });
   for (const [t, a, y] of (window.KTV_CATALOG || [])) add(t, a, { yue: y === 'y' });
+  for(const [title,artist] of popCharts)add(title,artist,{chart:true});
   return out;
 }
 function matchLocal(q) {
@@ -1006,6 +1070,7 @@ function matchLocal(q) {
   const hits = [];
   for (const e of localIdx) {
     let score = 0;
+    if(e.chart && lat.length<2)continue;
     const tt = e.tt;
     if (tt === lat || e.full === lat) score = 100;
     else if (e.artistKey && (tt+e.artistKey === lat || e.artistKey+tt === lat)) score = 110;
@@ -1017,6 +1082,10 @@ function matchLocal(q) {
     }
     if (score) hits.push([score + (e.key ? 5 : 0) + (e.yue ? 0 : 2), e]);
   }
+  if(!hits.length && lat.length>=4){
+    const entry=popEntry(raw);
+    if(entry)return [entry];
+  }
   return hits.sort((a, b) => b[0] - a[0]).slice(0, 8).map(x => x[1]);
 }
 let lastSugg = [];
@@ -1027,6 +1096,7 @@ function suggRow(e, i) {
 async function openFromMeta(e) {
   const seq = cancelSearch();
   if (e.key) { const rec = store.get('song.' + e.key, null); if (rec) return openRecord(rec); }
+
   toast('Finding lyrics for ' + e.title + '…');
   try {
     const list = await findByMeta(e.title, e.artist);
@@ -1040,6 +1110,66 @@ async function openFromMeta(e) {
     if (e.yue && store.get('yue.' + rec.key, null) == null) store.set('yue.' + rec.key, true);
     return openRecord(rec, list);
   } catch (err) { if (seq === searchSeq) toast('Couldn’t reach the lyrics server'); }
+}
+// Match international and native credits without changing the provider ID.
+const popCharts=window.POP_CHART||[];
+const popPairs=new Map();
+for(const entry of popCharts){
+  const [title,artist,kt,ka]=entry;
+  for(const t of [title,kt].filter(Boolean))for(const a of [artist,ka].filter(Boolean)){
+    for(const key of [squash(t+a),squash(a+t)]){
+      const old=popPairs.get(key);
+      if(!popPairs.has(key))popPairs.set(key,{title,artist,kt,ka});
+      else if(old && (old.title!==title || old.artist!==artist))popPairs.set(key,null);
+    }
+  }
+}
+const popArtists=new Map([...(window.KO_ARTISTS||[]),...popCharts.flatMap(r=>[r[1],r[3]])]
+  .filter(Boolean).map(n=>[squash(n),n]));
+const popEntry=q=>popPairs.get(squash(q));
+function popTerms(q) {
+  const chart=popEntry(q);
+  if(chart)return {...chart,terms:[...new Set([chart.title+' '+chart.artist,chart.kt && chart.kt+' '+chart.ka,chart.title].filter(Boolean))]};
+  const parts=q.split(/\s+/);
+  if(parts.length<2 || parts.length>24 || zhPart(q) || versionTag(q) || edition(q))return;
+  for(let n=Math.min(5,parts.length-1);n>0;n--){
+    for(const prefix of [false,true]){
+      const a=prefix?parts.slice(0,n):parts.slice(-n);
+      const artist=popArtists.get(squash(a.join(' ')));
+      if(!artist)continue;
+      const title=(prefix?parts.slice(n):parts.slice(0,-n)).join(' ');
+      return {title,artist,terms:[...new Set([q,title+' '+artist,title])]};
+    }
+  }
+}
+// Accept a new artist outside the local catalogue only when both fields match
+// the entire query. Keep alternate recordings available in manual search.
+function popResults(q,rows,chart) {
+  const key=squash(q);
+  const selected=rows.filter(r=>{
+    if(!r.artistName || !r.trackName || versionTag(r.trackName) || edition(r.trackName))return false;
+    const pair=popNames(r.trackName).some(t=>popNames(r.artistName).some(a=>
+      squash(t+a)===key || squash(a+t)===key));
+    const local=chart && [chart.title,chart.kt].filter(Boolean).some(t=>sameSong(r,t)) &&
+      sameSinger(r,[chart.artist,chart.ka].filter(Boolean));
+    return (pair || local) && (chart || lyricLang(r)==='ko' || popArtists.has(squash(r.artistName)));
+  });
+  if(!selected.length)return;
+  const parsed=popTerms(q);
+  const artistKeys=[parsed?.artist,parsed?.ka].filter(Boolean).map(squash);
+  // Prefer matching cuts over isolated clips or music videos.
+  const scores=new Map();
+  for(const r of selected){
+    const artist=popNames(r.artistName).some(a=>artistKeys.includes(squash(a)));
+    const votes=r.duration>=30 ? selected.filter(x=>x.syncedLyrics &&
+      !versionTag(x.albumName) && Math.abs(x.duration-r.duration)<=2).length : 0;
+    const score=(artist?6:0)+(r.syncedLyrics?16:0)+(lyricLang(r)==='ko'?5:0)
+      + Math.min(5,votes)+(popNames(r.trackName).length>1?1:0)
+      - (versionTag(r.albumName)?32:0) - (r.duration && r.duration<30?10:0);
+    scores.set(r,score);
+  }
+  selected.sort((a,b)=>scores.get(b)-scores.get(a));
+  return [...selected,...rows.filter(r=>!selected.includes(r))];
 }
 function searchTerms(q, local) {
   const tagged=q.match(/^(.+[）)])(?:\s+(.+))?$/);
@@ -1087,12 +1217,13 @@ async function doSearch(q) {
   const sugg = local.length ? '<div class="sec">Suggestions</div>' + local.map(suggRow).join('') : '';
   const message = m => { if (seq === searchSeq) $('#results').innerHTML = sugg+'<p class="msg">'+esc(m)+'</p>'; };
   message('Searching lyrics…');
-  const {title,artist,terms} = searchTerms(q,local);
+  const pop=local.some(e=>e.tt===squash(q)) ? null : popTerms(q);
+  const {title,artist,terms} = pop || searchTerms(q,local);
   const ini = squash(q), version = versionTag(q);
   const names = artist ? [artist] : [q];
   try {
     const pool = new Map();
-    if (canLocalize(title,artist)) {
+    if (!pop && canLocalize(title,artist)) {
       const meta=await localTitle(title,artist);
       query.check();
       if (meta) {
@@ -1107,6 +1238,13 @@ async function doSearch(q) {
     for (const term of terms) {
       try { for (const r of await query(term)) pool.set(r.id,r); }
       catch (err) { query.check(); if (!pool.size) throw err; break; }
+      if(!version && !edition(q) && !zhPart(q) && !query.failed()) {
+        const hits=popResults(q,[...pool.values()],pop?.kt ? pop : null);
+        if(hits?.[0].syncedLyrics) {
+          renderResults(hits,q);
+          return;
+        }
+      }
       if ([...pool.values()].some(r => sameSong(r,title) && (!artist || sameSinger(r,names))
         && (!version || versionTag(r.trackName+' '+(r.albumName || '')) === version))) break;
       if (pool.size && !artist && !version && title === q) break;
@@ -1403,13 +1541,15 @@ function openRecord(rec, alts, plainThai=false) {
 function renderStage() {
   const tag = l => { if (!l.turn) return ''; const n = song.names && song.names[l.v]; return '<span class="vt">' + esc(VOICES[l.v].tag) + ' ' + esc(n || VOICES[l.v].label) + '</span>'; };
   $('#stage').innerHTML = song.lines.map((l, i) => l.credit ? '<div class="ln credit" data-i="' + i + '">' + esc(l.text) + '</div>' : '<div class="ln' + (l.v ? ' v-' + l.v : '') + '" data-i="' + i + '">' + (l.lead ? '<span class="cd" aria-hidden="true"><i></i><i></i><i></i></span>' : '') + tag(l) + l.u.map((u, j) =>
-    (u.zh || u.ko || u.th ? '<span class="u' + (u.fix ? ' fix' : '') + (u.ko ? ' ko' : u.th ? ' th' : '') + '" data-j="' + j + '"><b>' + esc(u.p) + '</b><i>' + esc(u.h) + '</i></span>'
+    (u.zh || u.ko || u.th || u.vi ? '<span class="u' + (u.fix ? ' fix' : '') + (u.vi ? ' vi' : u.ko ? ' ko' : u.th ? ' th' : '') + '" data-j="' + j + '"><b>' + esc(u.p) + '</b><i>' + esc(u.h) + '</i></span>'
           : '<span class="u x' + (u.tx ? ' tx' : '') + '" data-j="' + j + '">' + (u.tx ? '' : '<b>\u00a0</b>') + '<i>' + esc(u.h) + '</i></span>')).join('') + '</div>').join('');
   applyPrefs();
 }
 function applyPrefs() {
   tapSize();
-  const st = $('#stage'); st.classList.remove('m-py', 'm-both'); st.classList.add(prefs.mode); st.classList.toggle('wait', mode === 'wait');
+  const st = $('#stage');
+  st.classList.toggle('vi-off',!prefs.vi);
+  st.classList.remove('m-py', 'm-both'); st.classList.add(prefs.mode); st.classList.toggle('wait', mode === 'wait');
   document.documentElement.style.setProperty('--fs', prefs.size + 'px');
   document.documentElement.style.colorScheme = prefs.skin;
   const meta = document.querySelector('meta[name=theme-color]'); if (meta) meta.content = prefs.skin === 'light' ? '#fbf6f1' : '#140d1c';
@@ -1417,6 +1557,7 @@ function applyPrefs() {
   for (const b of document.querySelectorAll('#segMode button')) b.setAttribute('aria-pressed', b.dataset.v === prefs.mode);
   for (const b of document.querySelectorAll('#segHl button')) b.setAttribute('aria-pressed', b.dataset.v === prefs.hl);
   for (const b of document.querySelectorAll('#segScript button')) b.setAttribute('aria-pressed', b.dataset.v === prefs.script);
+  for(const b of document.querySelectorAll('#segVi button'))b.setAttribute('aria-pressed',(b.dataset.v==='on')===prefs.vi);
   for (const b of document.querySelectorAll('#segTranslations button')) b.setAttribute('aria-pressed', (b.dataset.v==='on')===prefs.translations);
   for (const b of document.querySelectorAll('#segSkin button')) b.setAttribute('aria-pressed', b.dataset.v === prefs.skin);
 }
@@ -1611,9 +1752,11 @@ const openSettings = () => {
   $('#autoRow').hidden = !song?.canEstimate;
   for (const b of document.querySelectorAll('#segAuto button')) b.setAttribute('aria-pressed',(b.dataset.v==='auto')===!!song?.estimated);
   const thaiMode=song?.lang==='th' && !!thaiReader;
-  $('#segMode [data-v="m-both"]').textContent=thaiMode?'Thai + reading':'汉字 + pinyin';
-  $('#segMode [data-v="m-py"]').textContent=thaiMode?'Reading only':'Pinyin only';
-  $('#fixNote').hidden=song?.lang==='th';
+  const reading=song?.lang==='vi'?'Vietnamese':song?.lang==='ko'?'Korean':thaiMode?'Thai':'';
+  $('#segMode').hidden=$('#segMode').previousElementSibling.hidden=reading==='Vietnamese' && !prefs.vi;
+  $('#segMode [data-v="m-both"]').textContent=reading?reading+' + reading':'汉字 + pinyin';
+  $('#segMode [data-v="m-py"]').textContent=reading?'Reading only':'Pinyin only';
+  $('#fixNote').hidden=!!reading;
   $('#sungRow').hidden = !(song && song.lang === 'zh');
   for (const b of document.querySelectorAll('#segSung button')) b.setAttribute('aria-pressed', (b.dataset.v === 'yue') === !!(song && song.yue));
   $('#offRow').hidden = !(song && song.timed); $('#offV').textContent = offset().toFixed(1) + ' s'; open('#shSet');
@@ -1630,6 +1773,18 @@ $('#segAuto').onclick = e => {
 };
 $('#bSet1').onclick = openSettings; $('#bSet2').onclick = openSettings;
 $('#segMode').onclick = e => { const b = e.target.closest('button'); if (!b) return; prefs.mode = b.dataset.v; store.set('mode', prefs.mode); applyPrefs(); if (cur >= 0) scrollToLine(cur, true); };
+$('#segVi').onclick=e=>{
+  const b=e.target.closest('button');
+  if(!b || (b.dataset.v==='on')===prefs.vi)return;
+  prefs.vi=b.dataset.v==='on';
+  store.set('vi',prefs.vi);
+  applyPrefs();
+  if(song?.lang==='vi'){
+    $('#segMode').hidden=$('#segMode').previousElementSibling.hidden=!prefs.vi;
+    setLine($('#sP'),esc(titleReading(song.title,song.lang)));
+    if(follow)scrollToLine(Math.max(0,lastPrep>=0?lastPrep:cur),true);
+  }
+};
 $('#segTranslations').onclick = e => {
   const b=e.target.closest('button');
   if(!b)return;
@@ -1689,6 +1844,7 @@ async function sharedMeaning(s) {
 function titleReading(t, lang) {
   if (lang === 'zh') return pyText(simp(t));
   if (lang === 'th' && thaiReader) return thaiReader.title(String(t||''));
+  if (lang==='vi' && prefs.vi) return String(t||'').split(/\s+/).map(w=>window.Vietnamese.read(w)||w).join(' ');
   if (lang === 'ko' && window.romanizeKo) return String(t || '').split(/\s+/).map(w => HANGUL.test(w) ? window.romanizeKo(w) : w).join(' ');
   return '';
 }
@@ -1821,13 +1977,13 @@ function openSongInfo() {
   itunesFind(song.title, song.artist).then(v => { if (v && v.art) { ia.onload = () => { ia.hidden = false; }; ia.src = v.art; } });
   $('#iTags').innerHTML = tagHtml(song.tags || []);
   const source = $('#lyricSource');
-  const sourceUrl=song.sourceUrl || (/^l\d+$/.test(song.key) ? 'https://lrclib.net/api/get/'+song.key.slice(1) : '');
+  const sourceUrl=song.provider==='LRCLIB' ? '' : song.sourceUrl;
   source.hidden = !sourceUrl;
   if (sourceUrl) {
     source.href = sourceUrl;
     source.textContent = 'Lyrics from '+song.provider+' ↗';
   }
-  else source.removeAttribute('href');
+  else { source.removeAttribute('href'); source.textContent=''; }
   const alts = song.alts && song.alts.length > 1 ? song.alts : null;
   $('#verList').innerHTML = alts ? alts.map(r => resultRow(r, keyOf(r) === song.key ? 'Playing' : null)).join('') : '<p class="msg">No other versions found. Use search on the main screen to try a different spelling.</p>';
   open('#shVer'); $('#shVer').scrollTop = 0;
@@ -1839,14 +1995,15 @@ $('#bLanguage').onclick = () => {
 };
 $('#bSong').onclick = openSongInfo;
 $('#verList').onclick = e => { const b = e.target.closest('.res'); if (!b) return; const r = song.alts.find(x => String(x.id) === b.dataset.id); closeAll(); if (r) openRecord(recordFromTrack(r), song.alts); };
-const howUrl = APP_URL + '?title=';
+const howUrl = APP_URL + '?title=[title]&artist=[artist]&music=[music]';
 const aiPrompt = 'Create a shortcut named "ChangAlong" that does this:\n'
   + '1. Use the Recognize Music (Shazam) action to identify the song playing around me.\n'
   + '2. If no song is recognised, show the alert "No song found. Try again closer to the speaker." and stop.\n'
   + '3. Get the Title of the Shazam Media and URL-encode it.\n'
   + '4. Get the Artist of the same Shazam Media and URL-encode it.\n'
-  + '5. Build this URL, inserting the encoded values: ' + APP_URL + '?title=[encoded title]&artist=[encoded artist]\n'
-  + '6. Open that URL (in the default browser).';
+  + '5. Get Apple Music URL from the same Shazam Media and URL-encode that URL. Leave music empty when unavailable.\n'
+  + '6. Insert the three encoded outputs into ' + howUrl + '\n'
+  + '7. Open that URL (in the default browser).';
 $('#tplUrl').textContent = howUrl;
 $('#aiPrompt').textContent = aiPrompt;
 $('#bCopyPrompt').onclick = async () => { try { await navigator.clipboard.writeText(aiPrompt); toast('Prompt copied'); } catch (e) { toast('Copy failed: select the text instead'); } };
@@ -1887,9 +2044,33 @@ $('#nowbar').onclick = () => { cancelSearch(); show('sing'); };
 // The Shortcut opens a new Safari tab each time. If this tab came from the Shortcut and a ChàngAlong tab is waiting
 // (Listen was pressed there moments ago), hand the song to that tab and close this one. Safari lets a page close
 // a tab only if it has no back history, so if closing doesn't work this tab just carries on as before.
+// Extract only a track ID and storefront. Never fetch a URL supplied by a Shortcut.
+async function shortcutDuration(music,title,artist) {
+  if(!music || !title || !artist)return;
+  try{
+    const url=new URL(/^[1-9]\d{4,11}$/.test(music) ? 'https://music.apple.com/sg/song/'+music : music);
+    if(url.origin!=='https://music.apple.com')return;
+    const parts=url.pathname.split('/').filter(Boolean);
+    const [country,kind]=parts;
+    if(!/^[a-z]{2}$/i.test(country) || !['album','song'].includes(kind))return;
+    const id=kind==='album'?url.searchParams.get('i'):parts.at(-1);
+    if(!/^[1-9]\d{4,11}$/.test(id))return;
+    const key='appleTrack.'+country+'.'+id;
+    let track=store.get(key,null);
+    if(!track){
+      const d=await jsonp('https://itunes.apple.com/lookup?country='+country+'&id='+id,2500);
+      const r=d?.results?.find(t=>t.kind==='song' && String(t.trackId)===id);
+      if(!r || !(r.trackTimeMillis>0 && r.trackTimeMillis<3600000))return;
+      track={trackName:r.trackName,artistName:r.artistName,seconds:r.trackTimeMillis/1000};
+      store.set(key,track);
+    }
+    if(squash(track.trackName)===squash(title) && sameSinger(track,[artist]))return track.seconds;
+  }catch{ /* Missing catalogue links fall back to the original title and artist. */ }
+}
 async function fromShortcut() {
   const p = new URLSearchParams(location.search);
   const title = (p.get('title') || '').trim(), artist = (p.get('artist') || '').trim(), q = (p.get('q') || '').trim();
+  const music=(p.get('music')||p.get('appleMusicId')||'').slice(0,2048);
   if (!title && !q) return false;
   history.replaceState(null, '', location.pathname);
   const request=store.get('shortcutRequest',null);
@@ -1902,7 +2083,7 @@ async function fromShortcut() {
   store.set('listenAt',0);
   if (waiting && history.length<=1) {
     const key='shortcutSong';
-    store.set(key,{title,artist,q,at:now,id:request.id});
+    store.set(key,{title,artist,q,music,at:now,id:request.id});
     if(store.get(key,null)?.id===request.id) {
       window.close();
       // If Safari kept this tab open, handle an unclaimed song here.
@@ -1911,7 +2092,7 @@ async function fromShortcut() {
       store.set(key,null);
     }
   }
-  return loadShortcutSong(title, artist, q);
+  return loadShortcutSong(title, artist, q, music);
 }
 let listenId='';
 function takePending() {
@@ -1922,7 +2103,7 @@ function takePending() {
   listenId='';
   store.set(key,null);
   if(Date.now()-pd.at>300000)return;
-  show('browse'); loadShortcutSong(pd.title, pd.artist, pd.q);
+  show('browse'); loadShortcutSong(pd.title, pd.artist, pd.q, pd.music);
 }
 addEventListener('visibilitychange', () => { if (!document.hidden) takePending(); });
 addEventListener('pageshow', takePending); addEventListener('focus', takePending);
@@ -1931,14 +2112,14 @@ for (const id of ['#bListen', '#bListen2']) $(id).addEventListener('click', () =
   listenId=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
   store.set('shortcutRequest',{version:VERSION,id:listenId,at:Date.now()});
 });
-async function loadShortcutSong(title, artist, q) {
+async function loadShortcutSong(title, artist, q, music) {
   if (q) { $('#q').value=q; syncClear(); return doSearch(q); }
   const seq = cancelSearch();
   $('#q').value = q || [title, artist].filter(Boolean).join(' '); syncClear();
   $('#results').innerHTML = '<p class="msg">Finding lyrics for “' + esc(title || q) + '”…</p>';
   try {
     const step = m => { if (seq === searchSeq) $('#results').innerHTML = '<p class="msg">'+esc(m)+'</p>'; };
-    const list = await findByMeta(title, artist, step);
+    const list = await findByMeta(title, artist, step, undefined, music);
     if (seq !== searchSeq) return;
     if (!list.length) { renderResults(list, title || q); return true; }
     renderResults(list, title || q);

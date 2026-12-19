@@ -39,8 +39,9 @@ Create a shortcut named "ChangAlong" that does this:
 2. If no song is recognised, show the alert "No song found. Try again closer to the speaker." and stop.
 3. Get the Title of the Shazam Media and URL-encode it.
 4. Get the Artist of the same Shazam Media and URL-encode it.
-5. Build this URL, inserting the encoded values: https://sing.clement.sg/?title=[encoded title]&artist=[encoded artist]
-6. Open that URL (in the default browser).
+5. URL-encode Apple Music URL from the same result if available. Leave the value empty otherwise.
+6. Build https://sing.clement.sg/?title=[encoded title]&artist=[encoded artist]&music=[encoded Apple Music URL]
+7. Open that URL (in the default browser).
 ```
 
 No AI builder? Add these actions by hand: Recognize Music → URL Encode (Shazam Media → Title) → Text `https://sing.clement.sg/?title=` + URL Encoded Text → Open URLs.
@@ -79,6 +80,12 @@ Tested on iPhone 17 Pro Max only, in Safari and Chrome. Listen opens songs in yo
 Made by [Clement](https://www.linkedin.com/in/clementsg).
 
 ## Changelog
+
+**1.3.20**
+
+- Match K-pop titles and artists in either order, including bilingual credits. Refresh chart suggestions with node scripts/refresh-pop.cjs before release.
+- Enable optional northern Vietnamese pronunciation in Settings. These cues approximate spoken sounds for singing.
+- Keep title and artist callbacks working. A Shortcut can optionally send an encoded Apple Music URL in the music parameter to resolve the recording length. Display the source badge without linking to LRCLIB JSON.
 
 **1.3.19**
 
