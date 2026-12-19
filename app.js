@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB or LyricPinyin, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.10';
+const VERSION = '1.3.13';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -9,19 +9,21 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const fmt = s => { s = Math.max(0, s | 0); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const isZh = c => /[㐀-鿿豈-﫿\u{20000}-\u{3134f}]/u.test(c);
 const KANA = /[぀-ヿㇰ-ㇿ]/, HANGUL = /[가-힯ᄀ-ᇿ㄰-㆏]/;
-// Script of a whole song: 'zh' gets pinyin + Simplified conversion; anything else is shown as plain text.
+const THAI = /[ก-ฮ]/;
+// Language is inferred from lyrics so an English title can still open a Thai song.
 function detectLang(t) {
-  let han = 0, kana = 0, hangul = 0, letters = 0;
+  let han = 0, kana = 0, hangul = 0, thai = 0, letters = 0;
   for (const ch of String(t ?? '')) {
-    if (isZh(ch)) han++; else if (KANA.test(ch)) kana++; else if (HANGUL.test(ch)) hangul++;
+    if (isZh(ch)) han++; else if (KANA.test(ch)) kana++; else if (HANGUL.test(ch)) hangul++; else if (THAI.test(ch)) thai++;
     if (/\p{L}/u.test(ch)) letters++;
   }
+  if (thai >= 3 && thai > Math.max(han,kana,hangul)) return 'th';
   if (kana >= 3 || (kana && kana * 4 >= han)) return 'ja';
   if (hangul && hangul >= han) return 'ko';
   if (han && han >= letters * 0.25) return 'zh';
   return letters ? 'other' : 'zh';
 }
-const LANG_TAG = { ja: 'Japanese', ko: 'Korean · romanised', other: 'No pinyin' };
+const LANG_TAG = { th: 'Thai · romanised', ja: 'Japanese', ko: 'Korean · romanised', other: 'No pinyin' };
 const log = (...a) => console.log('[changalong v' + VERSION + ']', new Date().toISOString().slice(5, 19).replace('T', ' '), '|', ...a);
 const store = {
   get(k, d) { try { const v = localStorage.getItem('pk.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -88,7 +90,28 @@ function toUnits(text, ct) {
 }
 // Plain-text units for lines with no Chinese (English, Korean, Malay…): one unit per word, punctuation kept.
 // Japanese has no spaces, so it is split per character for a smooth highlight.
-function toWords(text, ct) {
+function toWords(text, ct, lang) {
+  if (lang==='th' && thaiReader && THAI.test(text)) {
+    const compact=thaiReader.compact(text);
+    if(ct && compact!==text){
+      // Preserve the enhanced LRC indices for characters after skipped spaces.
+      const raw=[...text];
+      let cursor=0;
+      ct=[...compact].map(ch=>{
+        while(cursor<raw.length && raw[cursor]!==ch)cursor++;
+        return ct[cursor++];
+      });
+    }
+    let start=0;
+    const units=[];
+    for(const {h,p} of thaiReader.pieces(compact)){
+      const end=start+[...h].length;
+      const tm=ct?.[start] && ct[end-1] ? [ct[start][0],ct[end-1][1]] : null;
+      if(h.trim()) units.push({h,p,zh:false,th:!!p,tx:!p,tm});
+      start=end;
+    }
+    return units;
+  }
   const units = []; let idx = 0;
   for (const tok of String(text).split(/(\s+)/)) {
     const chars = [...tok];
@@ -270,7 +293,8 @@ function orderMatches(rows, title, names, duration, version = versionTag(title))
     const preference = !requested && exact && lyricLang(r)==='zh' ? 7 : 0;
     const score = preference - (compatible ? 0 : 18) + (exact ? 45 : partial ? 18 : 0) + (singer ? 35 : 0) + (version === ver ? 10 : 0)
       + (delta != null && delta <= 3 ? 5 : 0) + (r.syncedLyrics ? 5 : 0);
-    return {r, score, safe: compatible && exact && singer && version === ver && (delta == null || delta <= 3)};
+    return {r, score, safe: !r.regionalHint && (version !== 'Live' || squash(title) === squash(r.trackName)) &&
+      compatible && exact && singer && version === ver && (delta == null || delta <= 3)};
   }).sort((a,b) => b.score-a.score);
   // A catalogue can have many uploads of the same cut and a few short clips.
   // Only break a score tie when a clear majority agrees on the duration.
@@ -294,6 +318,29 @@ function orderMatches(rows, title, names, duration, version = versionTag(title))
   const best = tied[0];
   const out = [...tied,...scored.slice(tied.length)].map(x=>x.r);
   out.sure = !!best && best.safe && best.score >= 90 && consensus;
+  // A majority of uploads can all be copies of a longer music video.
+  // Keep the choice manual when equally ranked cuts disagree on timing.
+  if (out.sure && !duration && tied.length > 1 &&
+      (version === 'Live' || (!best.r.syncedLyrics && ['th','ko'].includes(lyricLang(best.r))) ||
+       /การดู.+ครั้ง|조회수|\bviews?\b/i.test(best.r.albumName || '') ||
+       (/\bost\b|soundtrack|เพลงประกอบ/i.test(title) && ['th','ko'].includes(lyricLang(best.r)))) &&
+      tied.some(x => x.r.duration && best.r.duration && !close(x.r,best.r))) out.sure = false;
+  // The same title and singer can refer to a separate soundtrack cut.
+  if (out.sure && !duration && scored.some(x => x.safe && !close(x.r,best.r) &&
+      x.r.duration && best.r.duration &&
+      /\bost\b|soundtrack|เพลงประกอบ/i.test([x.r.albumName,best.r.albumName].join(' ')) &&
+      [x.r,best.r].some(r => ['ko','th'].includes(lyricLang(r))))) out.sure = false;
+  // Prefer native lyrics over a romanised upload only for an already
+  // confirmed cut with multiple equally ranked uploads at the same length.
+  if (out.sure && !edition(title) && !version && tied.length >= 3 &&
+      best.r.syncedLyrics && lyricLang(best.r) === 'other') {
+    const native = tied.filter(x => x.safe && close(x.r,best.r) &&
+      Math.abs(x.r.duration-best.r.duration) <= 1 && ['ko','th'].includes(lyricLang(x.r)));
+    if (native.length >= 2 && native.every(x => lyricLang(x.r) === lyricLang(native[0].r))) {
+      out.splice(out.indexOf(native[0].r),1);
+      out.unshift(native[0].r);
+    }
+  }
   out.matched = !!best?.safe;
   return out;
 }
@@ -490,6 +537,49 @@ async function recoverTitle(title,artist,list,query,onStep) {
   }
   return list;
 }
+// A translated subtitle, featured credit or spacing difference can hide a
+// recording. Shortened titles are search hints only. Never promote a hint
+// into an alias for the automatic recording check.
+const regionalBase = t => String(t || '').normalize('NFC')
+  .split(/[（(\[]|\s+[-–—]\s+/)[0].trim().replace(/เเ/g,'แ').replace(/ํา/g,'ำ');
+const regionalEdition = t => versionTag(t) || edition(t) ||
+  /\b(?:ver(?:sion)?|demo|sped up|slowed|instrumental|solo|tour|karaoke|english|japanese|chinese)\b|라이브|버전|리믹스|콘서트|แสดงสด|เวอร์ชัน|เวอร์ชั่น|คาราโอเกะ|บรรเลง/i.test(t);
+async function regionalRetry(pool,title,artist,query) {
+  const live = versionTag(title) === 'Live';
+  if (!title || query.failed() || (!live && regionalEdition(title)) || zhPart(title)) return;
+  const native = THAI.test(title) || HANGUL.test(title);
+  const base = regionalBase(title);
+  const lead = (artist || '').split(/\s+(?:&|x|feat\.?|ft\.?)\s+|,\s+/i)[0].trim();
+  const split = lead && lead !== artist;
+  if (!base || (!native && !lead) || (!native && base === title && !split)) return;
+  const existing = [...pool.values()];
+  if (existing.some(r => sameSong(r,title) && (!artist || sameSinger(r,[artist])) &&
+      versionTag(r.trackName+' '+(r.albumName||'')) === versionTag(title) &&
+      (!live || squash(r.trackName) === squash(title)))) return;
+  const term = base !== title || split ? base : base.replace(/\s+/g,'');
+  // Karaoke charts sometimes join every Hangul word together. If there
+  // is nothing to shorten, check the artist's list for the spaced spelling.
+  const compact = term === title && !split;
+  if (compact && !(lead && HANGUL.test(title))) return;
+  const path = compact ? '/search?q='+encodeURIComponent(lead) : '/search?track_name='+encodeURIComponent(term)
+    + (lead && (!native || split) ? '&artist_name='+encodeURIComponent(lead) : '');
+  const rows = rank(await query.raw(path));
+  query.check();
+  for (const r of rows) {
+    if (pool.has(r.id)) continue;
+    if (live) {
+      if (versionTag(r.trackName+' '+(r.albumName||'')) !== 'Live' || edition(r.trackName) !== edition(title)) continue;
+      const year = title.match(/(?:19|20)\d\d/)?.[0];
+      if (year && !(r.trackName+' '+r.albumName).includes(year)) continue;
+    } else if (regionalEdition(r.trackName) || versionTag(r.albumName)) continue;
+    if (squash(regionalBase(r.trackName)) !== squash(base)) continue;
+    if (lead && !sameSinger(r,[artist,lead]) && !singerParts(r.artistName).includes(singerKey(lead))) continue;
+    const lang = lyricLang(r);
+    if (THAI.test(title) ? lang !== 'th' : HANGUL.test(title) ? lang !== 'ko' : !['ko','th'].includes(lang)) continue;
+    pool.set(r.id,{...r, regionalHint:true});
+  }
+}
+
 async function findByMeta(title, artist, onStep, duration) {
   ({title,artist} = songLabel(title,artist));
   const T = cleanT(title), A = (artist || '').trim(), names = A ? [A] : [];
@@ -526,6 +616,7 @@ async function findByMeta(title, artist, onStep, duration) {
   if (checkLanguage && T && !versionTag(title)) {
     try { add(await query(T)); } catch { query.check(); }
   }
+  await regionalRetry(pool,title,A,query);
   await supplement(pool,title,A,names,query,onStep);
   query.check();
   if (A && !translated && ![...A].some(isZh) && !ordered().matched) {
@@ -852,6 +943,7 @@ async function doSearch(q) {
     }
     if (seq !== searchSeq) return;
     if (!local.some(e=>e.artistKey===singerKey(q))) {
+      if (!edition(q) && (!version || version==="Live")) await regionalRetry(pool,version ? q : title,artist,query);
       await supplement(pool,version || edition(q) ? q : title,artist,names,query,message);
       if (seq !== searchSeq) return;
     }
@@ -925,7 +1017,7 @@ function loadJyutping() {
   if (window.ToJyutping) return Promise.resolve();
   return jpLoading ||= new Promise((ok, bad) => { const sc = document.createElement('script'); sc.src = 'vendor/to-jyutping.js'; sc.onload = ok; sc.onerror = bad; document.head.appendChild(sc); });
 }
-const VERSION_RX = [[/伴奏|instrumental|karaoke|ktv|off ?vocal/i, 'Instrumental'], [/\blive\b|現場|现场|演唱會|演唱会|concert/i, 'Live'], [/remix|\bmix\b|\bDJ\b/i, 'Remix'], [/acoustic|不插電|不插电|unplugged/i, 'Acoustic'], [/\bcover\b|翻唱/i, 'Cover'], [/remaster/i,'Remastered']];
+const VERSION_RX = [[/伴奏|instrumental|karaoke|ktv|off ?vocal/i, 'Instrumental'], [/\blive\b|現場|现场|演唱會|演唱会|concert|แสดงสด|라이브|콘서트/i, 'Live'], [/remix|\bmix\b|\bDJ\b/i, 'Remix'], [/acoustic|不插電|不插电|unplugged/i, 'Acoustic'], [/\bcover\b|翻唱/i, 'Cover'], [/remaster/i,'Remastered']];
 const versionTag = t => { for (const [rx, name] of VERSION_RX) if (rx.test(t || '')) return name; return ''; };
 const DUET_RX = /^(?:\[[^\]]*\])+\s*[(（【\[]?\s*(?:男|女|合|M|F)\s*[)）】\]]?\s*[:： ]/m;
 const tagCls = t => /^(Word synced|Synced)$/.test(t) ? ' t-sync' : /^(Lyrics only|Estimated)$/.test(t) ? ' t-manual' : '';
@@ -1018,10 +1110,30 @@ function calibrate(s,i,time) {
   s.anchor={i,clock:s.lines[i].t-offset()};
 }
 
-function openRecord(rec, alts) {
+let thaiReader=null, openSequence=0;
+async function loadThai(){
+  let timer;
+  try {
+    return await Promise.race([
+      import('./thai.js?v='+VERSION),
+      new Promise(resolve=>{timer=setTimeout(()=>resolve(null),5000);})
+    ]);
+  } catch { return null; }
+  finally { clearTimeout(timer); }
+}
+function openRecord(rec, alts, plainThai=false) {
+  const opening=++openSequence, seq=searchSeq;
+  const lang = detectLang(rec.lrc.replace(/\[[^\]]*\]|<[^>]*>/g, ''));
+  if(lang==='th' && !thaiReader && !plainThai) {
+    return loadThai().then(reader=>{
+      if(opening!==openSequence || seq!==searchSeq) return;
+      thaiReader=reader;
+      openRecord(rec,alts,!reader);
+      if(!reader) toast('Thai readings unavailable. Showing original lyrics.');
+    });
+  }
   log('open', rec.key, rec.title, rec.artist);
   cacheSong(rec); rememberHistory(rec);
-  const lang = detectLang(rec.lrc.replace(/\[[^\]]*\]|<[^>]*>/g, ''));
   yueOn = lang === 'zh' && store.get('yue.' + rec.key, false);
   if (yueOn && !window.ToJyutping) { return loadJyutping().then(() => openRecord(rec, alts)).catch(() => { toast('Cantonese readings failed to load'); store.set('yue.' + rec.key, false); openRecord(rec, alts); }); }
   const converted = lang === 'zh' ? simp(rec.lrc) : rec.lrc;
@@ -1034,7 +1146,7 @@ function openRecord(rec, alts) {
     if (CREDIT.test(text)) credit = true;
     else { const sv = splitVoice(text, names, bare); if (sv) { voice = sv.v; if (ct) ct = ct.slice([...text].length - [...sv.text].length); text = sv.text; } }
     const zhLine = lang === 'zh' && [...text].some(isZh);
-    const u = credit ? [] : zhLine ? toUnits(text, ct) : toWords(text, ct); u.forEach((x, j) => { const o = ov[i + ':' + j]; if (o) { x.p = o; x.fix = true; } });
+    const u = credit ? [] : zhLine ? toUnits(text, ct) : toWords(text, ct, lang); u.forEach((x, j) => { const o = ov[i + ':' + j]; if (o) { x.p = o; x.fix = true; } });
     const timedWords = u.length > 0 && u.every(x => x.tm);
     return { t: l.t, text, u, credit, v: credit ? null : voice, words: timedWords };
   });
@@ -1075,7 +1187,7 @@ function openRecord(rec, alts) {
   const syncTag = song.estimated ? 'Estimated' : !song.timed ? 'Lyrics only' : song.wordSync ? 'Word synced' : 'Synced';
   setLine($('#sA'), esc(artistLine(song.artist)));
   song.provider = song.key.startsWith('a') ? 'AMLL' : song.key.startsWith('p') ? 'LyricPinyin' : 'LRCLIB';
-  const tags = [syncTag, song.provider, lang === 'zh' ? (song.yue ? 'Cantonese' : '') : LANG_TAG[lang], song.duet ? 'Duet' : '', versionTag(song.title + ' ' + (song.album || '')), song.toSimp ? '繁→简' : ''];
+  const tags = [syncTag, song.provider, lang === 'zh' ? (song.yue ? 'Cantonese' : '') : plainThai ? 'Thai' : LANG_TAG[lang], song.duet ? 'Duet' : '', versionTag(song.title + ' ' + (song.album || '')), song.toSimp ? '繁→简' : ''];
   if (edition(song.title)) tags.push(edition(song.title));
   const other=alternateLanguage(song);
   $('#bLanguage').hidden=!other;
@@ -1105,7 +1217,7 @@ function openRecord(rec, alts) {
 function renderStage() {
   const tag = l => { if (!l.turn) return ''; const n = song.names && song.names[l.v]; return '<span class="vt">' + esc(VOICES[l.v].tag) + ' ' + esc(n || VOICES[l.v].label) + '</span>'; };
   $('#stage').innerHTML = song.lines.map((l, i) => l.credit ? '<div class="ln credit" data-i="' + i + '">' + esc(l.text) + '</div>' : '<div class="ln' + (l.v ? ' v-' + l.v : '') + '" data-i="' + i + '">' + (l.lead ? '<span class="cd" aria-hidden="true"><i></i><i></i><i></i></span>' : '') + tag(l) + l.u.map((u, j) =>
-    (u.zh || u.ko ? '<span class="u' + (u.fix ? ' fix' : '') + (u.ko ? ' ko' : '') + '" data-j="' + j + '"><b>' + esc(u.p) + '</b><i>' + esc(u.h) + '</i></span>'
+    (u.zh || u.ko || u.th ? '<span class="u' + (u.fix ? ' fix' : '') + (u.ko ? ' ko' : u.th ? ' th' : '') + '" data-j="' + j + '"><b>' + esc(u.p) + '</b><i>' + esc(u.h) + '</i></span>'
           : '<span class="u x' + (u.tx ? ' tx' : '') + '" data-j="' + j + '">' + (u.tx ? '' : '<b>\u00a0</b>') + '<i>' + esc(u.h) + '</i></span>')).join('') + '</div>').join('');
   applyPrefs();
 }
@@ -1242,7 +1354,7 @@ $('#bTap').onclick = () => {
 // tap a line = "this one is being sung now"; press-and-hold a syllable = fix its reading
 let holdT = null, held = false;
 $('#stage').addEventListener('pointerdown', e => {
-  const u = e.target.closest('.u'); held = false; if (!u || u.classList.contains('x')) return;
+  const u = e.target.closest('.u'); held = false; if (!u || u.classList.contains('x') || u.classList.contains('th')) return;
   holdT = setTimeout(() => { held = true; openReading(u); }, 450);
 });
 ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => $('#stage').addEventListener(ev, () => clearTimeout(holdT)));
@@ -1311,6 +1423,10 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeAll()
 const openSettings = () => {
   $('#autoRow').hidden = !song?.canEstimate;
   for (const b of document.querySelectorAll('#segAuto button')) b.setAttribute('aria-pressed',(b.dataset.v==='auto')===!!song?.estimated);
+  const thaiMode=song?.lang==='th' && !!thaiReader;
+  $('#segMode [data-v="m-both"]').textContent=thaiMode?'Thai + reading':'汉字 + pinyin';
+  $('#segMode [data-v="m-py"]').textContent=thaiMode?'Reading only':'Pinyin only';
+  $('#fixNote').hidden=song?.lang==='th';
   $('#sungRow').hidden = !(song && song.lang === 'zh');
   for (const b of document.querySelectorAll('#segSung button')) b.setAttribute('aria-pressed', (b.dataset.v === 'yue') === !!(song && song.yue));
   $('#offRow').hidden = !(song && song.timed); $('#offV').textContent = offset().toFixed(1) + ' s'; open('#shSet');
@@ -1446,9 +1562,10 @@ async function aiText(prompt, onWait, ok) {
   await new Promise(r => setTimeout(r, 16000));                    // Pollinations' free limit: wait and try once more
   return good(await pollinations(prompt, 'https://text.pollinations.ai/'));
 }
-// Reading shown under a title: pinyin for Chinese, romanisation for Korean (Hangul words only).
+// Reading shown under a title: pinyin for Chinese, romanisation for Thai and Korean.
 function titleReading(t, lang) {
   if (lang === 'zh') return pyText(simp(t));
+  if (lang === 'th' && thaiReader) return thaiReader.title(String(t||''));
   if (lang === 'ko' && window.romanizeKo) return String(t || '').split(/\s+/).map(w => HANGUL.test(w) ? window.romanizeKo(w) : w).join(' ');
   return '';
 }

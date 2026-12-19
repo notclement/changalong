@@ -12,7 +12,7 @@ Sing Chinese songs at karaoke without reading Chinese. Lyrics show pinyin under 
 
 ## Features
 
-- Pinyin with tone marks under each character; Cantonese (jyutping) per song; Korean romanisation
+- Pinyin with tone marks under each character; Cantonese (jyutping) per song; Korean and Thai romanisation
 - Lyrics in time with the music: tap the line being sung once, then it scrolls by itself
 - Duet colours (Him / Her / Both) and a 3-2-1 countdown after instrumentals
 - Search by title, artist, full pinyin for catalogue and recent songs (qing tian), or initials (`nnmat` → 你那么爱她)
@@ -66,6 +66,12 @@ Run the offline search checks with `node search.test.cjs`. Compare the same fixt
 On each release, bump `VERSION` in `app.js`, the `?v=` numbers in `index.html` and `CACHE` in `sw.js`.
 Add songs to `vendor/catalog.js` as `['Title', 'Singer']`, or `['Title', 'Singer', 'y']` for Cantonese.
 
+### Thai pronunciation
+
+Run `node thai.test.cjs` for the offline Thai checks. Thai songs load `thai.js` and the compact dictionary on demand. Thai script, English phrases and provider timing stay in the original order. The toggle under Show also works for Thai. The app keeps unfamiliar words in Thai if a reading is missing. If the module is unavailable, lyrics still open.
+
+The dictionary is a singing aid. Spellings and tones reflect ordinary spoken Thai and may differ from dialects, slang or the melody. It uses `Intl.Segmenter` where available, with a local compound splitter. There is no translation or pronunciation API call. The service worker caches the two modules after first use. To regenerate the dictionary, run `node scripts/build-thai.cjs` with Node 22 or later. See [source credits and licenses](vendor/thai-NOTICE.txt).
+
 ## Notes
 
 Tested on iPhone 17 Pro Max only, in Safari and Chrome. Listen opens songs in your default browser. Found a problem or have an idea? [Open an issue](https://github.com/notclement/changalong/issues).
@@ -73,6 +79,12 @@ Tested on iPhone 17 Pro Max only, in Safari and Chrome. Listen opens songs in yo
 Made by [Clement](https://www.linkedin.com/in/clementsg).
 
 ## Changelog
+
+**1.3.13**
+
+- Show optional Thai pronunciation alongside lyrics. Load the dictionary on the first Thai song.
+- Retry Thai and Korean titles with alternate spacing, subtitles and featured credits. Require the listener to choose recovered alternatives. Keep the Shortcut and timing controls unchanged.
+- Run `node regional.test.cjs` for offline search checks.
 
 **1.3.10**
 

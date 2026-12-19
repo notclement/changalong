@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.3.10">
+<link rel="stylesheet" href="app.css?v=1.3.13">
 </head>
 <body>
 <div class="app">
@@ -86,7 +86,7 @@
   <p class="note" style="margin-top:0">Song Info can use DeepSeek to explain the lyrics. Summaries are shared across listeners. Backup AI and initials search can get busy. Add a free Google Gemini key as a backup: get one at <a class="link" style="padding:0" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. It stays on this phone.</p>
   <div class="row" style="margin-top:8px"><input class="field" id="gemKey" type="password" autocomplete="off" placeholder="Paste Gemini API key"><button class="btn sm" id="bGemSave">Verify &amp; save</button></div>
   <p class="gemstat" id="gemStat"></p>
-  <p class="note">Wrong pinyin? Press and hold a syllable to pick another reading (多音字). Your fix is saved for that song.</p>
+  <p id="fixNote" class="note">Wrong pinyin? Press and hold a syllable to pick another reading (多音字). Your fix is saved for that song.</p>
   <button class="link" id="bInfo" style="padding-left:0">What do the tags mean?</button> <button class="link" id="bHowListen2">Shortcut setup</button>
   <p class="about-app">ChàngAlong <span id="appVer"></span> · by <a href="https://www.linkedin.com/in/clementsg" target="_blank" rel="noopener">Clement</a></p>
 </section>
@@ -133,7 +133,8 @@
     <dt><span class="tag">繁→简</span></dt><dd>The lyrics were in Traditional characters and were converted to Simplified. Turn this off in Settings → Characters.</dd>
     <dt><span class="tag">Cantonese</span></dt><dd>Showing jyutping instead of pinyin, for songs sung in Cantonese. Switch in Settings.</dd>
     <dt><span class="tag">Korean · romanised</span></dt><dd>Korean song: romanisation under each word, spelled as it's sung.</dd>
-    <dt><span class="tag">No pinyin</span></dt><dd>The song isn't in Chinese, so it's shown as plain text (also <span class="tag">Japanese</span>).</dd>
+    <dt><span class="tag">Thai · romanised</span></dt><dd>Thai lyrics include a pronunciation guide. Names and unfamiliar words may appear only in Thai.</dd>
+    <dt><span class="tag">No pinyin</span></dt><dd>Lyrics appear in their original script, as with <span class="tag">Japanese</span>.</dd>
   </dl>
   <h3>Colours in duets</h3>
   <dl class="tags">
@@ -150,11 +151,11 @@
 <div class="pop" id="pop"><p>Reading for <b id="popH"></b></p><div class="chips" id="popC"></div></div>
 <div class="toast" id="toast" role="status"></div>
 
-<script src="vendor/pinyin-pro.js?v=1.3.10"></script>
-<script src="vendor/t2s.js?v=1.3.10"></script>
-<script src="vendor/s2t.js?v=1.3.10"></script>
-<script src="vendor/ko-rom.js?v=1.3.10"></script>
-<script src="vendor/catalog.js?v=1.3.10"></script>
-<script src="app.js?v=1.3.10"></script>
+<script src="vendor/pinyin-pro.js?v=1.3.13"></script>
+<script src="vendor/t2s.js?v=1.3.13"></script>
+<script src="vendor/s2t.js?v=1.3.13"></script>
+<script src="vendor/ko-rom.js?v=1.3.13"></script>
+<script src="vendor/catalog.js?v=1.3.13"></script>
+<script src="app.js?v=1.3.13"></script>
 </body>
 </html>
