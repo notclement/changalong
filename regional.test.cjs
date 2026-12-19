@@ -13,7 +13,7 @@ ctx.lookup=path=>{
     (!params.has('artist_name')||params.get('artist_name')===r.artistName));
 };
 vm.runInContext(fs.readFileSync('app.js','utf8').split('/* ---------- boot')[0]+
-  'api=window.lookup;aiVariants=async()=>[];singerZh=async()=>null;localTitle=itunesFind=async()=>null;amllLyrics=async()=>[];searchSuggestions=async()=>"";'+
+  'api=window.lookup;singerZh=async()=>null;localTitle=itunesFind=async()=>null;amllLyrics=async()=>[];searchSuggestions=async()=>"";'+
   'window.search={orderMatches,findByMeta,doSearch,results:()=>lastResults,regionalRetry};}',ctx);
 const {findByMeta,doSearch,results,regionalRetry}=ctx.search;
 const th={id:1,trackName:'คิดถึง',artistName:'ดาว',syncedLyrics:'[00:01]คิดถึงเธอมาก'};

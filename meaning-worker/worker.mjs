@@ -1,29 +1,33 @@
+import {lookupCredit} from './credits.mjs';
 import {lookupAml, getAml} from './amll.mjs';
 import {lookup, getPost} from './lyricpinyin.mjs';
 
 // Accept only a song title or a provider ID. No user prompts or arbitrary URLs.
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const amll = url.pathname === '/amll';
     const search = url.pathname === '/search';
+    const artist = url.pathname === '/artist';
+    if (artist) {
+      const input=creditInput(url);
+      if (!input?.artist || !/\p{Script=Han}/u.test(input.title) || !/[a-z]/i.test(input.artist) ||
+          /\p{Script=Han}/u.test(input.artist)) return new Response(null,{status:400});
+    }
     if (search && !searchInput(url)) return new Response(null,{status:400});
-    const lyrics = amll || url.pathname === '/lyrics';
-    if (request.method !== 'GET' || (!search && !lyrics && (url.search || !/^\/meaning\/(?:[1-9]\d{0,11}|p\d{1,20}|a\d{13}[a-f0-9]{8})$/.test(url.pathname))))
+    const lrc = url.pathname === '/lrclib';
+    const lyrics = lrc || amll || url.pathname === '/lyrics';
+    if (request.method !== 'GET' || (!artist && !search && !lyrics && (url.search || !/^\/meaning\/(?:[1-9]\d{0,11}|p\d{1,20}|a\d{13}[a-f0-9]{8})$/.test(url.pathname))))
       return new Response(null, {status:404});
     if (request.headers.get('Origin') !== env.APP_ORIGIN) return new Response(null,{status:403});
     if (lyrics) {
-      const headers = {'Access-Control-Allow-Origin':env.APP_ORIGIN, Vary:'Origin'};
-      try {
-        const list = amll ? await lookupAml(url.searchParams.getAll('title'),url.searchParams.get('artist') || '') : await lookup(url.searchParams.get('title') || '',url.searchParams.get('artist') || '');
-        return Response.json(list,{headers:{...headers,'Cache-Control':'private, max-age=600'}});
-       } catch (e) { console.warn('Lyrics provider failed',amll ? 'AMLL' : 'LyricPinyin', e.name, /^AMLL HTTP \d+$/.test(e.message) ? e.message : ''); return new Response(null,{status:502,headers}); }
+      return lyricSearch(url,env,ctx,lrc,amll);
     }
     const service = env.MEANINGS.get(env.MEANINGS.idFromName('global'));
     const response = await service.fetch(request);
     return new Response(response.body, {status: response.status, headers: {
       'Access-Control-Allow-Origin': env.APP_ORIGIN, 'Content-Type':'application/json',
-      'X-Meaning-Cache': response.headers.get('X-Meaning-Cache') || 'MISS', 'Cache-Control': response.ok ? (search ? 'private, max-age=3600' : 'public, max-age=86400') : 'no-store', Vary:'Origin'
+      'X-Meaning-Cache': response.headers.get('X-Meaning-Cache') || 'MISS', 'Cache-Control': response.ok ? (artist ? "private, max-age=60" : search ? 'private, max-age=3600' : 'public, max-age=86400') : 'no-store', Vary:'Origin'
     }});
   }
 };
@@ -67,9 +71,21 @@ function searchInput(url) {
   return {title,artist};
 }
 
+function creditInput(url){
+  const copy=new URL(url);
+  const hints=copy.searchParams.getAll('trackId');
+  if(!hints.length)return searchInput(url);
+  if(hints.length!==1 || !/^[1-9]\d{0,11}$/.test(hints[0]))return null;
+  copy.searchParams.delete('trackId');
+  const input=searchInput(copy);
+  return input && {...input,trackId:hints[0]};
+}
+
 async function suggest(input,key) {
   const task=input.initials ?
     'List up to five real Chinese songs with exactly the given pinyin initials. Each line must be Chinese title|singer|Mandarin or Cantonese.' :
+    /\p{Script=Han}/u.test(input.title) && /[a-z]/i.test(input.artist) ?
+    'Resolve the Latin artist credit to the established Chinese stage name for this exact song. Output one line: same Simplified Chinese title|same Traditional Chinese title|Chinese artist. No covers, literal translations or alternative artists.' :
     'Identify this Chinese song by its localized title and artist. Return up to three known titles of the SAME song, same performer only. Prefer the original Chinese title and Chinese singer name. Remove bracketed lyrics. Each line must be Simplified Chinese title|Traditional Chinese title|singer. Never translate literally or invent names.';
   const result=await getJson('https://api.deepseek.com/chat/completions',{
     method:'POST', headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
@@ -92,25 +108,37 @@ async function suggest(input,key) {
 
 export class Meanings {
   constructor(ctx, env) {
+    this.ctx=ctx;
     this.env = env;
+    this.lastCleanup=0;
     this.sql = ctx.storage.sql;
     this.pending = new Map();
     this.sql.exec('CREATE TABLE IF NOT EXISTS meanings (id TEXT PRIMARY KEY, text TEXT, created INTEGER)');
+    this.sql.exec('CREATE INDEX IF NOT EXISTS by_age ON meanings(created)');
     this.sql.exec('CREATE TABLE IF NOT EXISTS quota (day TEXT PRIMARY KEY, used INTEGER)');
   }
 
   async fetch(request) {
     const url=new URL(request.url);
+    if(url.pathname==='/artist')return lookupCredit(this,creditInput(url));
     const input=url.pathname==='/search' ? searchInput(url) : null;
-    const id=input ? 'search:'+JSON.stringify(input) : url.pathname.split('/').pop();
+    const id=input ? 'search:v2:'+JSON.stringify(input) : url.pathname.split('/').pop();
+    // Private operator diagnostic only. Never send account data to the client.
+    if (this.ctx.waitUntil && this.env.DEEPSEEK_API_KEY && Date.now()-(this.checked||0)>86400000) {
+      this.checked=Date.now();
+      this.ctx.waitUntil(checkCredit(this.env.DEEPSEEK_API_KEY));
+    }
     const field=input ? 'suggestions' : 'meaning';
-    const hit = this.sql.exec('SELECT text FROM meanings WHERE id=? AND created>?',id,Date.now()-30*86400000).toArray()[0];
-    if (hit) return Response.json({[field]:hit.text},{headers:{'X-Meaning-Cache':'HIT'}});
+    const hit = this.sql.exec('SELECT text,created FROM meanings WHERE id=?',id).toArray()[0];
+    const age=hit && (Date.now()-hit.created)/86400000;
+    if (hit && age < (input ? (hit.text ? 30 : 1) : 365)) return Response.json({[field]:hit.text},{headers:{'X-Meaning-Cache':'HIT'}});
     if (!this.pending.has(id)) {
       const task = this.generate(id,input).catch(e=>{ console.warn(e instanceof Unavailable ? e.message : 'Service error: '+e.name+' '+e.stack?.split('\n')[1]); return e instanceof Unavailable ? e.status : 503; }).finally(()=>this.pending.delete(id));
       this.pending.set(id,task);
     }
     const meaning = await this.pending.get(id);
+    if(!input && typeof meaning!=='string' && hit && age<395)
+      return Response.json({meaning:hit.text},{headers:{'X-Meaning-Cache':'STALE'}});
     return typeof meaning === 'string' ? Response.json({[field]:meaning}) : new Response(null,{status:meaning || 503});
   }
 
@@ -145,8 +173,72 @@ export class Meanings {
   }
 
   save(id,text) {
-    this.sql.exec('DELETE FROM meanings WHERE created<=?',Date.now()-30*86400000);
+    const now=Date.now();
+    if(now-this.lastCleanup>=86400000) {
+      this.sql.exec("DELETE FROM meanings WHERE created<=? AND (id LIKE 'artist:%' OR id LIKE 'search:%' OR created<=?)",now-30*86400000,now-395*86400000);
+      this.lastCleanup=now;
+    }
     this.sql.exec('INSERT OR REPLACE INTO meanings VALUES (?,?,?)',id,text,Date.now());
     return text;
   }
+}
+
+export function creditStatus(data) {
+  if(data?.is_available===false)return 'low';
+  if(data?.is_available!==true || !Array.isArray(data.balance_infos))return 'unknown';
+  let units=0;
+  for(const row of data.balance_infos){
+    if(!['USD','CNY'].includes(row.currency)||!row.total_balance||!Number.isFinite(+row.total_balance))return 'unknown';
+    units+=Number(row.total_balance)/(row.currency==='CNY'?10:1.4);
+  }
+  return data.balance_infos.length ? (units<1 ? 'low':'ok') : 'unknown';
+}
+async function checkCredit(key) {
+  let status='unknown';
+  try {
+    const data=await getJson('https://api.deepseek.com/user/balance',{headers:{Authorization:'Bearer '+key}});
+    status=creditStatus(data);
+  } catch {}
+  console.log('DeepSeek credit check',status);
+}
+
+// Keep delivery local to the edge. Only fixed-provider successful results are reusable.
+async function lyricSearch(url,env,ctx,lrc,amll) {
+  const params=url.searchParams, headers={'Access-Control-Allow-Origin':env.APP_ORIGIN};
+  const fail=(status,extra={})=>new Response(null,{status,headers:{...headers,...extra,'Cache-Control':'no-store'}});
+  const valid=lrc ? (params.has('q') ? params.size===1 :
+    params.has('track_name') && params.size===1+Number(params.has('artist_name'))) :
+    params.has('title') && params.getAll('title').length<=(amll ? 6 : 1) &&
+      params.size===params.getAll('title').length+Number(params.has('artist'));
+  if(!valid || url.href.length>3600 || [...params.values()].some(v=>!v.trim() || v.length>240 || /\p{Cc}/u.test(v)))return fail(400);
+  params.sort();
+  const key=new Request(url.href);
+  const cache=ctx?.waitUntil && globalThis.caches?.default;
+  const hit=cache && await cache.match(key).catch(()=>null);
+  if(hit)return new Response(hit.body,{headers:{...headers,'Content-Type':'application/json',
+    'Cache-Control':'private, max-age=300','X-Lyrics-Cache':'HIT'}});
+  try {
+    let list;
+    if(lrc) {
+      const r=await fetch('https://lrclib.net/api/search?'+params,{
+        headers:{'User-Agent':'ChangAlong/1.3.14 (https://sing.clement.sg)'},
+        redirect:'manual',signal:AbortSignal.timeout(6500)});
+      if(r.status===429 || r.status===503)return fail(r.status,{'Retry-After':r.headers.get('Retry-After')||'2','Access-Control-Expose-Headers':'Retry-After'});
+      if(!r.ok)return fail(502);
+      list=await r.json();
+    } else {
+      const artist=params.get('artist') || '';
+      list=amll ? await lookupAml(params.getAll('title'),artist) : await lookup(params.get('title'),artist);
+    }
+    if(!Array.isArray(list))return fail(502);
+    const useful=list.some(r=>!r.instrumental && (r.syncedLyrics || r.plainLyrics));
+    const body=JSON.stringify(list);
+    if(cache && useful && body.length<1000000) {
+      const ttl=list.some(r=>r.syncedLyrics) ? 21600 : 600;
+      ctx.waitUntil(cache.put(key,new Response(body,{headers:{'Content-Type':'application/json',
+        'Cache-Control':'public, max-age='+ttl}})).catch(()=>{}));
+    }
+    return new Response(body,{headers:{...headers,'Content-Type':'application/json',
+      'Cache-Control':useful?'private, max-age=300':'no-store','X-Lyrics-Cache':'MISS'}});
+  } catch {return fail(502);}
 }

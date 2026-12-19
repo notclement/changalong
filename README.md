@@ -54,7 +54,7 @@ No AI builder? Add these actions by hand: Recognize Music → URL Encode (Shazam
 
 ## Built with
 
-[LRCLIB](https://lrclib.net), [AMLL](https://github.com/amll-dev/amll-ttml-db) and [LyricPinyin](https://www.lyricpinyin.com/) (lyrics) · iTunes Search API (album art) · [pinyin-pro](https://github.com/zh-lx/pinyin-pro) · [to-jyutping](https://github.com/CanCLID/to-jyutping) · [OpenCC](https://github.com/BYVoid/OpenCC) dictionaries · [Pollinations](https://pollinations.ai) / Gemini / [Puter](https://puter.com) (AI) · GitHub Pages
+[LRCLIB](https://lrclib.net), [AMLL](https://github.com/amll-dev/amll-ttml-db) and [LyricPinyin](https://www.lyricpinyin.com/) (lyrics) · iTunes Search API (album art) · [pinyin-pro](https://github.com/zh-lx/pinyin-pro) · [to-jyutping](https://github.com/CanCLID/to-jyutping) · [OpenCC](https://github.com/BYVoid/OpenCC) dictionaries · [DeepSeek](https://api-docs.deepseek.com/) (AI) · GitHub Pages
 
 Free, no account. Your fixes and recent songs stay on your phone.
 
@@ -79,6 +79,12 @@ Tested on iPhone 17 Pro Max only, in Safari and Chrome. Listen opens songs in yo
 Made by [Clement](https://www.linkedin.com/in/clementsg).
 
 ## Changelog
+
+**1.3.14**
+
+- Recognize English and Chinese artist credits across Shazam, song search and lyric results. Common aliases load locally. New catalog links require the same recording and artist across Apple storefronts. Unverified suggestions remain manual.
+- Share successful lyric searches at the Cloudflare edge and keep song meanings for a year. Use DeepSeek for AI suggestions and meanings.
+- Keep the playing song bar below the results on small screens.
 
 **1.3.13**
 

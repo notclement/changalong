@@ -11,7 +11,7 @@ let rows = [], requests = [], opened;
 ctx.reply = path => { requests.push(path); return rows };
 ctx.capture = r => opened=r;
 vm.runInContext(source.split('/* ---------- boot')[0]+
-  'if(typeof recoverTitle==="function")window.recover={recoverTitle,aiInitials,searchTerms}; api=window.reply; aiVariants=aiInitials=async()=>[]; window.realFind=itunesFind; itunesFind=async()=>null; singerZh=async()=>""; toast=()=>{}; openRecord=window.capture;'+
+  'if(typeof recoverTitle==="function")window.recover={recoverTitle,aiInitials,searchTerms}; api=window.reply; aiInitials=async()=>[]; window.realFind=itunesFind; itunesFind=async()=>null; singerZh=async()=>""; toast=()=>{}; openRecord=window.capture;'+
   'window.test={useApple:f=>{jsonp=f;itunesFind=window.realFind},lyricLang:typeof lyricLang==="function"?lyricLang:null,alternateLanguage:typeof alternateLanguage==="function"?alternateLanguage:null,sharedMeaning:typeof sharedMeaning==="function"?sharedMeaning:null,fromShortcut,matchLocal,findByMeta,prefs,doSearch,openFromMeta,results:()=>lastResults};}',ctx);
 const {matchLocal,findByMeta,prefs,doSearch,openFromMeta,results} = ctx.test;
 const catalog=ctx.KTV_CATALOG, tally={};
@@ -72,6 +72,20 @@ async function interactions(){
   assert.equal(opened.artist,'周杰伦');
   rows=[row('晴天','周杰伦'),{...row('晴天','周杰伦',2),duration:240}];
   assert.equal((await findByMeta('晴天','周杰伦')).sure,false);
+  {
+    const saved=rows;
+    const other=row('如常','草東沒有派對',20);
+    rows=[other,{...row('如常','房东的猫',21),duration:349.8},{...row('如常','房東的貓',22),duration:350}];
+    for (const artist of ["The Landlord's Cats",'The Landlord’s Cats','房東的貓']) {
+      const picks=await findByMeta('如常',artist);
+      assert(picks.sure && [21,22].includes(picks[0].id));
+    }
+    rows=[other];
+    assert(!(await findByMeta('如常',"The Landlord's Cats")).sure);
+    rows=[row('云烟成雨','房东的猫')];
+    assert((await findByMeta('云烟成雨',"The Landlord's Cats")).sure);
+    rows=saved;
+  }
   assert.equal((await findByMeta('晴天','周杰伦',null,240))[0].id,2);
   rows.push(row('晴天','周杰伦',3));
   assert.equal((await findByMeta('晴天','周杰伦')).sure,true);
@@ -98,7 +112,7 @@ async function interactions(){
   assert.equal(opened?.title,'晴天');
   assert.equal(opened?.artist,'周杰伦');
   assert.equal(requests.length,1);
-  assert.equal(new URLSearchParams(requests[0].split('?')[1]).get('artist_name'),'Jay Chou');
+  assert.equal(new URLSearchParams(requests[0].split('?')[1]).get('artist_name'),'周杰伦');
   console.log('Shazam Shortcut title and artist passed');
   const meaning = 'The narrator remembers childhood and longs to see a lost love again.';
   ctx.fetch = async (url,options) => {
@@ -230,5 +244,55 @@ async function interactions(){
    assert.equal(count,prior);
    assert.equal((await recoverTitle(tagged,'周杰伦',[],candidates)).sure,false);
    console.log('DeepSeek fallback, manual selection, chorus and quota checks passed');
+   const storage=new Map([['pk.zhname.Example Singer','"其他歌手"'],['pk.itname.Example Singer','"其他歌手"']]);
+   ctx.localStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)};
+   const sample=(t,a,id,duration)=>({...row(t,a,id),duration,syncedLyrics:'[00:01]一个人的星空\\n[00:02]漫长的旅程'});
+   let credits=0;
+   ctx.fetch=async url=>{
+     if(url.includes('/artist?')){
+       credits++;
+       return Response.json(new URL(url).searchParams.get('title')==='未来' ?
+         {zh:'測試歌手',artistId:777,trackId:111,duration:212}:null);
+     }
+     if(url.includes('/search?'))return Response.json({suggestions:'星空|星空|测试歌手'});
+     return Response.json([]);
+   };
+   ctx.test.useApple(async()=>({results:[]}));
+   rows=[sample('未来','其他歌手',901,212),sample('未来','测试歌手',902,212)];
+   const resolved=await findByMeta('未来','Example Singer');
+   assert.equal(resolved.sure,true);
+   assert.equal(resolved[0].id,902);
+   rows=[sample('未来','测试歌手',903,235)];
+   assert.equal((await findByMeta('未来','Example Singer')).sure,false);
+   rows=[sample('未来','测试歌手',904,0)];
+   assert.equal((await findByMeta('未来','Example Singer')).sure,false);
+   assert.equal(credits,1);
+   rows=[sample('星空','其他歌手',905,212),sample('星空','测试歌手',906,212)];
+   const hint=await findByMeta('星空','Example Singer');
+   assert.equal(credits,2);
+   assert.equal(hint.sure,false);
+   assert.equal(hint[0].id,906);
+   rows=[sample('星空','测试歌手',906,212)];
+   assert.equal((await findByMeta('星空 (Live)','Example Singer')).sure,false);
+   console.log('Per-recording credits, duration, legacy guesses, AI and live guards passed');
+   rows=[sample('银河','星星樂隊 (Sky Stars)',907,212)];
+   assert.equal((await findByMeta('银河','Sky Stars')).sure,true);
+   assert.equal((await findByMeta('银河','Sky')).sure,false);
+   rows=[sample('银河','星星樂隊 (Sky Stars) & 朋友',908,212)];
+   assert.equal((await findByMeta('银河','Sky Stars')).sure,false);
+   rows=[sample('银河','其他歌手 (JJ Lin)',909,212)];
+   assert.equal((await findByMeta('银河','JJ Lin')).sure,false);
+   rows=[sample('银河','阿杜',910,212)];
+   assert.equal((await findByMeta('银河','Ado')).sure,false);
+   assert.equal((await findByMeta('银河','A-Do')).sure,true);
+   const localCredit={trackName:'山海',artistName:'星河乐队',trackId:444,artistId:73,trackTimeMillis:212000};
+   ctx.fetch=async()=>new Response(null,{status:503});
+   const catalog=(id)=>ctx.test.useApple(async url=>({results:[url.includes('country=US') ?
+     {...localCredit,artistName:'Sky Song',artistId:id}:localCredit]}));
+   rows=[sample('山海','星河乐队',920,212)];
+   catalog(72);
+   assert.equal((await findByMeta('山海','Sky Song')).sure,false);
+   catalog(73);
+   assert.equal((await findByMeta('山海','Sky Song')).sure,true);
    console.log('Search interactions passed');
 }

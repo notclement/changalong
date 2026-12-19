@@ -6,7 +6,7 @@ The /lyrics route searches the public LyricPinyin Blogger feed for a Chinese tit
 
 ## Search suggestions
 
-On unresolved searches, /search accepts title and optional artist or pinyin initials. DeepSeek Flash receives only those fields. The global SEARCH_DAILY_LIMIT is 500 attempts per UTC day, independent of the meaning quota. A failed upstream call consumes a slot. Repeated inputs including unknown answers are cached for 30 days in the same database as meanings. Only the Worker holds the key.
+On unresolved searches, /search accepts title and optional artist or pinyin initials. DeepSeek Flash receives only those fields. The global SEARCH_DAILY_LIMIT is 500 attempts per UTC day, independent of the meaning quota. A failed upstream call consumes a slot. Positive suggestions are shared for 30 days and unknown answers for one day in the same database as meanings. Only the Worker holds the key.
 
 ## Configuration
 
@@ -16,6 +16,14 @@ On unresolved searches, /search accepts title and optional artist or pinyin init
 - Add DEEPSEEK_API_KEY as an encrypted Worker secret through Cloudflare, or enter it at the private prompt from `npx wrangler@4 secret put DEEPSEEK_API_KEY`. Never put it in the Pages files or Git.
 - Set MEANING_ORIGIN in app.js to the HTTPS Worker origin, without a trailing slash. Update app, HTML and cache versions together when publishing.
 
-One SQLite-backed Durable Object shares results for 30 days. The default song meaning limit is 500 uncached attempts per UTC day across all visitors, including upstream failures. Existing cached answers remain available after the quota is reached. The origin check is a browser restriction, not user authentication. Keep the global limit in place.
+One SQLite-backed Durable Object stores song meanings by provider ID for 365 days. An expired meaning remains available for 30 additional days if a refresh fails. The default song meaning limit is 500 uncached attempts per UTC day across all visitors, including upstream failures. Existing cached answers remain available after the quota is reached. The origin check is a browser restriction, not user authentication. Keep the global limit in place.
 
 DeepSeek Flash uses the paid API balance of the site owner. Set DAILY_LIMIT or SEARCH_DAILY_LIMIT to 0 to disable new calls for that feature. When the search quota runs out, ordinary lyric searches still work.
+
+## Shared lookups
+
+The /artist route checks paired localized Apple credits. It starts with a server-only index of 523 verified recordings and pauses new upstream requests for one hour per object instance after a 403 or 429. If the Worker cannot resolve a recording, the browser can verify the storefront IDs directly and retain that result locally. The server only saves independently verified results. It requires matching track IDs, artist IDs, title and durations within three seconds. The database shares positive results for 30 days by title and artist. Each object allows nine fresh lookups per rolling minute, with up to two catalog requests each. The browser can also resolve a recording from its own Apple artwork lookup.
+
+The /lrclib, /amll and /lyrics routes cache positive searches per Cloudflare location for up to six hours for synced results and ten minutes for plain text. Browser reuse lasts five minutes. The client can still reach LRCLIB directly during a Worker outage. Empty lyric results and provider failures are not stored.
+
+Once a day per active object instance, a meaning or search request starts an asynchronous balance check. The Worker logs only low, ok or unknown. The low threshold is ten yuan or approximately US$1.40 in combined funds. No balance details go to the browser.

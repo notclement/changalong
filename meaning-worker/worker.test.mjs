@@ -1,6 +1,6 @@
 import {DatabaseSync} from 'node:sqlite';
 import assert from 'node:assert/strict';
-import worker,{Meanings} from './worker.mjs';
+import worker,{Meanings,creditStatus} from './worker.mjs';
 
 const db = new DatabaseSync(':memory:');
 const sql = {exec(query,...args){ const rows = db.prepare(query).all(...args); return {toArray:()=>rows}; }};
@@ -79,3 +79,84 @@ assert.equal((await search(input)).status,200);
 assert.equal((await request(1)).status,200);
 assert.equal(searches,2);
 console.log('Separate search quota and cache passed');
+
+db.prepare('UPDATE meanings SET created=? WHERE id=?').run(Date.now()-360*86400000,'1');
+service.lastCleanup=0;
+service.save('2',expected);
+assert.equal((await request(1)).headers.get('X-Meaning-Cache'),'HIT');
+db.prepare('UPDATE meanings SET created=? WHERE id=?').run(Date.now()-375*86400000,'1');
+assert.equal((await request(1)).headers.get('X-Meaning-Cache'),'STALE');
+assert.equal(calls,2);
+assert.equal(creditStatus({is_available:false}),'low');
+assert.equal(creditStatus({is_available:true,balance_infos:[{currency:'CNY',total_balance:'13'}]}),'ok');
+assert.equal(creditStatus({is_available:true,balance_infos:[{currency:'USD',total_balance:'0.07'}]}),'low');
+assert.equal(creditStatus({}),'unknown');
+const artist=(params)=>worker.fetch(new Request('https://test.invalid/artist?'+new URLSearchParams(params),{headers:{Origin:env.APP_ORIGIN}}),env);
+const r={trackName:'测试歌曲',artistName:'房東的貓',trackId:1,artistId:19,trackTimeMillis:350000};
+let apple=0;
+globalThis.fetch=async (url,opts)=>{
+  apple++;
+  assert.equal(opts.headers,undefined);
+  return Response.json({results:[url.includes('/search?')?r:{...r,artistName:"The Landlord's Cats"}]});
+};
+const a={title:r.trackName,artist:"The Landlord's Cats"};
+assert.equal((await artist({initials:'aa'})).status,400);
+for(const res of await Promise.all([artist(a),artist(a)]))assert.equal((await res.json()).zh,r.artistName);
+assert.equal((await artist({...a,artist:'The Landlord’s Cats'})).headers.get('X-Meaning-Cache'),'HIT');
+assert.equal(apple,2);
+for(const x of [{artistId:3},{trackId:4},{trackTimeMillis:355000},{artistName:'Other'}]){
+  const {linkArtist}=await import('./credits.mjs');
+  assert.equal(linkArtist(a.title,a.artist,[r],[{...r,artistName:a.artist,...x}]),null);
+}
+assert.equal((await artist({...a,title:'测试歌曲 (Live)'}).then(r=>r.json())),null);
+assert.equal(apple,3);
+console.log('Artist verification, cache lifetime and operator diagnostics passed');
+
+const cache=new Map();
+globalThis.caches={default:{
+  async match(request){return cache.get(request.url)?.clone()},
+  async put(request,r){cache.set(request.url,r)}
+}};
+const edge=async (params,origin=env.APP_ORIGIN)=>{
+  const pending=[];
+  const response=await worker.fetch(new Request('https://test.invalid/lrclib?'+new URLSearchParams(params),
+    {headers:{Origin:origin}}),env,{waitUntil:p=>pending.push(p)});
+  await Promise.all(pending);
+  return response;
+};
+let count=0;
+globalThis.fetch=async (url,opts)=>{
+  assert.equal(new URL(url).origin,'https://lrclib.net');
+  assert(!opts.headers.Authorization);
+  count++;
+  return Response.json([{id:11,syncedLyrics:'[00:00]test'}]);
+};
+assert.equal((await edge({track_name:'如常',artist_name:'房东的猫'})).headers.get('X-Lyrics-Cache'),'MISS');
+assert.equal((await edge({artist_name:'房东的猫',track_name:'如常'})).headers.get('X-Lyrics-Cache'),'HIT');
+assert.equal((await edge({artist_name:'房东的猫',track_name:'如常'},'https://example.org')).status,403);
+assert.equal((await edge({q:'如常',url:'x'})).status,400);
+assert.equal(count,1);
+globalThis.fetch=async()=>Response.json([]);
+assert.equal((await edge({q:'new song'})).headers.get('Cache-Control'),'no-store');
+globalThis.fetch=async()=>new Response(null,{status:429,headers:{'Retry-After':'30'}});
+assert.equal((await edge({q:'new song'})).headers.get('Retry-After'),'30');
+assert.equal(cache.size,1);
+console.log('Edge cache hits, origin, empty results and backoff passed');
+
+assert.equal((await artist({...a,trackId:'abc'})).status,400);
+globalThis.fetch=async url=>Response.json({results:[{...r,trackId:3,trackName:'云烟成雨',
+  artistName:url.includes('country=TW')?r.artistName:a.artist}]});
+const next={...a,title:'云烟成雨'};
+assert.equal(await artist({...next,trackId:2}).then(r=>r.json()),null);
+assert.equal((await artist({...next,trackId:3}).then(r=>r.json())).zh,r.artistName);
+assert.equal((await artist(next)).headers.get('X-Meaning-Cache'),'HIT');
+console.log('Independent catalog ID verification passed');
+
+const seed=await artist({title:'如常',artist:"The Landlord’s Cats"});
+assert.equal((await seed.json()).trackId,1767297052);
+let failures=0;
+globalThis.fetch=async()=>{failures++;return new Response(null,{status:403})};
+assert.equal(await artist({...a,title:'未收录歌名'}).then(r=>r.json()),null);
+assert.equal(await artist({...a,title:'另一个歌名'}).then(r=>r.json()),null);
+assert.equal(failures,1);
+console.log('Preverified recording catalog and provider cooldown passed');

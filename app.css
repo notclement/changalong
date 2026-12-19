@@ -26,7 +26,7 @@ textarea.field{min-height:160px;font:15px/1.5 var(--han);resize:vertical;backgro
 /* browse */
 .bhead{display:flex;align-items:center;justify-content:space-between;padding:12px 12px 4px 20px;width:100%;max-width:var(--col);margin:0 auto}
 .bhead h1{font-size:22px;margin:0;letter-spacing:-.01em}
-.scroll-y{overflow-y:auto;padding:0 max(16px,calc((100% - var(--col))/2 + 16px)) 96px;grid-row:2/4}
+.scroll-y{overflow-y:auto;padding:0 max(16px,calc((100% - var(--col))/2 + 16px)) 24px;grid-row:2;min-width:0}
 .listen-hero{display:grid;justify-items:center;gap:8px;padding:22px 0 18px;text-align:center}
 .big{width:clamp(120px,36vw,190px);height:clamp(120px,36vw,190px);border-radius:50%;background:var(--hl);color:#fff;display:grid;place-items:center;font-weight:700;font-size:20px;position:relative;box-shadow:0 14px 44px color-mix(in srgb,var(--hl) 45%,transparent)}
 .big::after{content:"";position:absolute;inset:-12px;border-radius:50%;border:2px solid color-mix(in srgb,var(--hl) 40%,transparent)}
@@ -56,7 +56,7 @@ textarea.field{min-height:160px;font:15px/1.5 var(--han);resize:vertical;backgro
 @keyframes shimmer{from{background-position:100% 0}to{background-position:-100% 0}}
 .msg{padding:18px 4px;color:var(--dim);text-align:center}
 .foot-links{display:flex;justify-content:space-between;align-items:center;margin-top:18px;flex-wrap:wrap;gap:6px}
-.nowbar{position:absolute;left:max(12px,calc((100% - var(--col))/2 + 12px));right:max(12px,calc((100% - var(--col))/2 + 12px));bottom:12px;display:flex;align-items:center;gap:10px;background:var(--sf);border:1px solid var(--faint);border-radius:16px;padding:10px 14px;min-height:56px;box-shadow:0 8px 24px #0005;text-align:left}
+.nowbar{grid-row:3;min-width:0;margin:8px max(12px,calc((100% - var(--col))/2 + 12px)) 12px;display:flex;align-items:center;gap:10px;background:var(--sf);border:1px solid var(--faint);border-radius:16px;padding:10px 14px;min-height:56px;box-shadow:0 8px 24px #0005;text-align:left}
 .nowbar #nowT{flex:1;font:600 15px var(--han);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .eq{width:14px;height:14px;border-radius:50%;background:var(--hl);flex:none;animation:beat 1.2s ease-in-out infinite}
 @keyframes beat{50%{transform:scale(.6);opacity:.6}}
