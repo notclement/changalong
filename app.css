@@ -278,3 +278,23 @@ html,body,button,a,input,.seg,#stage{touch-action:manipulation}
 
 .vi-off .u.vi b{display:none}
 .vi-off .u.vi i{display:block}
+
+/* Keep a visible exit in browser fullscreen and in the compact mobile layout. */
+.shead{grid-template-columns:44px minmax(0,1fr) 44px 44px}
+#bFull[aria-pressed="false"] path+path,#bFull[aria-pressed="true"] path:first-child{display:none}
+#bFull[aria-pressed="true"]{color:var(--hl)}
+#sing.expanded .song :is(.tp,.a,.tg),#sing.expanded .prog{display:none}
+#sing.expanded .shead{padding-block:0}
+#sing.expanded .dock-wrap{padding-block:2px 6px;gap:4px}
+#sing.expanded .dock{padding-bottom:0}
+#sing.expanded .mid-t{display:none}
+#sing.expanded .mic{width:54px;height:54px}
+#sing.expanded .nudge{min-height:46px}
+@media(min-width:540px){.shead{grid-template-columns:90px minmax(0,1fr) 44px 44px}}
+
+#bSong{display:flex;align-items:center;justify-content:center;gap:8px}
+.song-copy{min-width:0;flex:1}
+#sArt{flex:none;object-fit:cover;border-radius:8px;box-shadow:0 2px 6px #0003}
+#sing.expanded #sArt{display:none}
+.iart{width:84px;height:84px;border-radius:12px}
+@media(max-width:420px){#sArt{width:32px;height:32px}#bSong{gap:5px;padding-inline:0}}

@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, AMLL, LyricPinyin or StreetVoice, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.21';
+const VERSION = '1.3.22';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -935,7 +935,7 @@ function resultRow(r, extra) {
   if (!extra && r.sourceUrl && r.syncedLyrics) extra=/<\d+:\d+/.test(r.syncedLyrics)?'AMLL · Word synced':'AMLL · Synced';
   if (!extra && edition(r.trackName)) extra=edition(r.trackName)+' · '+(synced?'Synced':'Lyrics only');
   if (r.sourceUrl && !extra) extra = 'LyricPinyin · ' + (prefersManual(r.id) ? 'Manual' : 'Estimated');
-  return '<button class="res" data-id="' + esc(r.id) + '"><span class="art" data-t="' + esc(r.trackName || '') + '" data-a="' + esc(r.artistName || '') + '">' + esc(simp((r.trackName || '?').trim().charAt(0))) + '</span><span class="rm"><div class="t">' + esc(simp(r.trackName)) + '</div>' + tpRow(r.trackName) + '<div class="a">' + esc(withPy(r.artistName)) + (r.albumName ? ' · ' + esc(displayAlbum(r)) : '') + (r.duration ? ' · ' + fmt(r.duration) : '') + '</div></span><span class="badges"><span class="badge">' + (extra || (synced ? (/<\d+:\d+/.test(r.syncedLyrics) ? 'Word synced' : 'Synced') : 'Lyrics only')) + '</span>' + [versionTag(r.trackName + ' ' + (r.albumName || '')), DUET_RX.test(r.syncedLyrics || r.plainLyrics || '') ? 'Duet' : ''].filter(Boolean).map(t => '<span class="badge">' + t + '</span>').join('') + '</span></button>';
+  return '<button class="res" data-id="' + esc(r.id) + '"><span class="art" data-dur="' + esc(r.duration||0) + '" data-album="' + esc(r.albumName||'') + '" data-t="' + esc(r.trackName || '') + '" data-a="' + esc(r.artistName || '') + '">' + esc(simp((r.trackName || '?').trim().charAt(0))) + '</span><span class="rm"><div class="t">' + esc(simp(r.trackName)) + '</div>' + tpRow(r.trackName) + '<div class="a">' + esc(withPy(r.artistName)) + (r.albumName ? ' · ' + esc(displayAlbum(r)) : '') + (r.duration ? ' · ' + fmt(r.duration) : '') + '</div></span><span class="badges"><span class="badge">' + (extra || (synced ? (/<\d+:\d+/.test(r.syncedLyrics) ? 'Word synced' : 'Synced') : 'Lyrics only')) + '</span>' + [versionTag(r.trackName + ' ' + (r.albumName || '')), DUET_RX.test(r.syncedLyrics || r.plainLyrics || '') ? 'Duet' : ''].filter(Boolean).map(t => '<span class="badge">' + t + '</span>').join('') + '</span></button>';
 }
 // Collapse identical-looking uploads here. Keep all IDs for Song Info.
 function resultRows(list, limit) {
@@ -968,7 +968,7 @@ function renderResults(list, q) {
 }
 function renderLists() {
   const hist = store.get('hist', []);
-  const row = s => '<button class="res" data-key="' + esc(s.key) + '"><span class="art" data-t="' + esc(s.title || '') + '" data-a="' + esc(s.artist || '') + '">' + esc(simp((s.title || '?').charAt(0))) + '</span><span class="rm"><div class="t">' + esc(simp(s.title)) + '</div>' + tpRow(s.title) + '<div class="a">' + esc(withPy(alias(s.artist) || s.artist || '')) + '</div></span>' + '</button>' +
+  const row = s => '<button class="res" data-key="' + esc(s.key) + '"><span class="art" data-dur="' + esc(s.dur||0) + '" data-album="' + esc(s.album||'') + '" data-t="' + esc(s.title || '') + '" data-a="' + esc(s.artist || '') + '">' + esc(simp((s.title || '?').charAt(0))) + '</span><span class="rm"><div class="t">' + esc(simp(s.title)) + '</div>' + tpRow(s.title) + '<div class="a">' + esc(withPy(alias(s.artist) || s.artist || '')) + '</div></span>' + '</button>' +
     '<a class="spot" href="https://open.spotify.com/search/' + encodeURIComponent(simp(s.title) + ' ' + (s.artist || '')) + '" target="_blank" rel="noopener" aria-label="Find on Spotify"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg>Spotify</a>';
   $('#lists').innerHTML = (hist.length ? '<div class="sec">Recent</div>' + hist.slice(0, 15).map(s => '<div class="resw">' + row(s) + '</div>').join('') : '');
   loadArts($('#lists'), 15);
@@ -1031,19 +1031,52 @@ async function appleTrack(title,artist,k) {
       if (zhPart(tw.trackName)) zhTitle=tw.trackName;
     }
   }
-  const v = hit ? { trackId:hit.trackId, artistId:hit.artistId, art: (hit.artworkUrl100 || '').replace(/100x100bb/, '300x300bb'), zhArtist, zhTitle,
+  const v = hit ? { trackId:hit.trackId, artistId:hit.artistId, covers: rs.filter(r=>r.artworkUrl100 && pick([r])).slice(0,6)
+      .map(r=>[r.collectionName||'',r.trackTimeMillis/1000,r.artworkUrl100]),
+    art: hit.artworkUrl100 || '', zhArtist, zhTitle,
     uniqueCut: rs.every(r=>!pick([r]) || Math.abs(r.trackTimeMillis-hit.trackTimeMillis)<=3000),
     duration: Number(hit.trackTimeMillis)/1000 || 0 } : null;
   if (v) store.set(k,v);
   return v;
 }
-// Fill in album art on result/recent rows, a few at a time (Apple allows ~20 lookups a minute; results are cached).
-async function loadArts(box, max = 8) {
-  const spans = [...box.querySelectorAll('.art[data-t]:not(.img)')].slice(0, max);
-  for (const sp of spans) {
-    if (!sp.isConnected) break;
-    const v = await itunesFind(sp.dataset.t, sp.dataset.a);
-    if (v && v.art && sp.isConnected) { const im = new Image(); im.onload = () => { sp.style.backgroundImage = 'url("' + v.art + '")'; sp.classList.add('img'); }; im.src = v.art; }
+// The same small Apple URL serves every view. Prefer the exact album
+// and reject other cuts. Apple artwork is never on the lyric opening path.
+function coverUrl(meta,album,dur){
+  if(!meta)return '';
+  const matches=(meta.covers?.length?meta.covers:[[meta.album||'',meta.duration,meta.art]])
+    .filter(([,seconds,url])=>url && (!dur || (seconds && Math.abs(seconds-dur)<=3)));
+  const albumKey=a=>squash((a||'').replace(/\s*[-–]\s*(single|ep)$/i,''));
+  const exact=album && matches.find(([name])=>albumKey(name)===albumKey(album));
+  const pick=exact || (matches.length===1 || meta.uniqueCut ? matches[0] : null);
+  if(!pick || !/^https:\/\/(?:[a-z0-9-]+\.)+mzstatic\.com\/[^\s"'()]+$/i.test(pick[2]))return '';
+  return pick[2].replace(/\/\d+x\d+bb(?=[.-])/,'/100x100bb');
+}
+function songCover(img,s){
+  if(!img?.removeAttribute)return;
+  img.hidden=true;
+  img.onload=img.onerror=null;
+  img.removeAttribute('src');
+  if(!s.artist || !s.title || typeof Image==='undefined')return;
+  itunesFind(s.title,s.artist).then(meta=>{
+    if(s!==song)return;
+    const url=coverUrl(meta,s.album,s.dur);
+    if(!url)return;
+    img.onload=()=>{if(song===s && img.src===url){img.hidden=false;refitAll();}};
+    img.onerror=()=>{img.hidden=true;};
+    img.src=url;
+  }).catch(()=>{});
+}
+async function loadArts(box,max=8){
+  const spans=[...box.querySelectorAll('.art[data-t]:not(.img)')].slice(0,max);
+  for(const sp of spans){
+    if(!sp.isConnected)break;
+    if(!sp.dataset.a)continue;
+    const v=await itunesFind(sp.dataset.t,sp.dataset.a);
+    const url=coverUrl(v,sp.dataset.album,Number(sp.dataset.dur));
+    if(!url || !sp.isConnected)continue;
+    const im=new Image();
+    im.onload=()=>{if(sp.isConnected){sp.style.backgroundImage='url("'+url+'")';sp.classList.add('img');}};
+    im.src=url;
   }
 }
 /* ---------- local suggestions: popular KTV songs + your history, matched by pinyin initials or part of a title ---------- */
@@ -1356,7 +1389,7 @@ function cacheSong(rec) { store.set('song.' + rec.key, rec); }
 function rememberHistory(rec) {
   localIdx = null;
   const h = store.get('hist', []).filter(x => x.key !== rec.key);
-  h.unshift({ key: rec.key, title: rec.title, artist: rec.artist }); store.set('hist', h.slice(0, 40));
+  h.unshift({ key: rec.key, title: rec.title, artist: rec.artist, album:rec.album, dur:rec.dur }); store.set('hist', h.slice(0, 40));
   const keep = new Set(h.slice(0, 40).map(x => x.key));
   try { for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k && k.startsWith('pk.song.') && !keep.has(k.slice(8))) localStorage.removeItem(k); } } catch (e) {}
 }
@@ -1523,6 +1556,7 @@ function openRecord(rec, alts, plainThai=false) {
   song.tags = tags;
   $('#sG').innerHTML = tags.filter(Boolean).map(t => '<span class="' + tagCls(t).trim() + '">' + esc(t) + '</span>').join('');
   setLine($('#sP'), esc(titleReading(song.title, lang)));
+  songCover($('#sArt'),song);
   showSingerZh(song);
   if (lang==='zh' && !song.englishTitle && canLocalize(song.title,song.artist)) localizeOpenSong(song);
   $('#tEnd').textContent = song.timed ? fmt(song.dur) : '—';
@@ -1979,8 +2013,7 @@ function openSongInfo() {
   if (!song) return;
   renderInfoTitle(song);
   $('#iA').textContent = artistLine(song.artistZh || song.artist) + (song.artistZh ? ' · ' + song.artist : '');
-  const ia = $('#iArt'); ia.hidden = true; ia.removeAttribute('src');
-  itunesFind(song.title, song.artist).then(v => { if (v && v.art) { ia.onload = () => { ia.hidden = false; }; ia.src = v.art; } });
+  songCover($('#iArt'),song);
   $('#iTags').innerHTML = tagHtml(song.tags || []);
   const source = $('#lyricSource');
   const sourceUrl=song.provider==='LRCLIB' ? '' : song.sourceUrl;
@@ -2043,7 +2076,51 @@ $('#lists').onclick = e => {
   const rec = store.get('song.' + b.dataset.key, null);
   if (rec) openRecord(rec); else toast('Not cached: search for it again');
 };
-$('#bHome').onclick = () => show('browse');
+// The browser needs a user gesture. If fullscreen is unavailable, still give
+// the lyrics the maximum viewport without restarting the song or its clock.
+const fullButton=$('#bFull');
+let expanded=false, nativeFull=false;
+function paintFull(value){
+  expanded=value;
+  $('#sing').classList.toggle('expanded',value);
+  fullButton.setAttribute('aria-pressed',String(value));
+  fullButton.title=value?'Exit full screen':'Full screen';
+  fullButton.setAttribute('aria-label',fullButton.title);
+  requestAnimationFrame(()=>{
+    refitAll();
+    if(song && follow && !$('#sing').hidden)scrollToLine(Math.max(0,lastPrep>=0?lastPrep:cur),true);
+  });
+}
+function exitFull(){
+  const exit=document.exitFullscreen || document.webkitExitFullscreen;
+  if(nativeFull && exit) {
+    try{Promise.resolve(exit.call(document)).catch(()=>{});}catch{}
+  }
+  nativeFull=false;
+  paintFull(false);
+}
+function syncFull(){
+  const active=document.fullscreenElement || document.webkitFullscreenElement;
+  if(active===document.documentElement && active){
+    nativeFull=true;
+    if(!expanded || $('#sing').hidden)exitFull();
+  }else if(nativeFull){
+    nativeFull=false;
+    paintFull(false);
+  }
+}
+document.addEventListener('fullscreenchange',syncFull);
+document.addEventListener('webkitfullscreenchange',syncFull);
+document.addEventListener('keydown',e=>{if(e.key==='Escape' && expanded)exitFull();});
+fullButton.onclick=()=>{
+  if(expanded)return exitFull();
+  paintFull(true);
+  const root=document.documentElement;
+  const enter=root.requestFullscreen || root.webkitRequestFullscreen;
+  if(!enter || window.navigator?.standalone || window.matchMedia?.('(display-mode: standalone)').matches)return;
+  try{Promise.resolve(enter.call(root)).then(syncFull).catch(()=>{});}catch{}
+};
+$('#bHome').onclick = () => {if(expanded)exitFull();show('browse');};
 $('#nowbar').onclick = () => { cancelSearch(); show('sing'); };
 
 /* ---------- arriving from the Shortcut: ?title=&artist= ---------- */
