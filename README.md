@@ -74,6 +74,10 @@ Made by [Clement](https://www.linkedin.com/in/clementsg).
 
 ## Changelog
 
+**1.3.10**
+
+- Use DeepSeek for unresolved Latin titles and initials on sing.clement.sg. Check pronunciation or bilingual credits against provider results and let the listener choose. Check short Chinese titles with a bracketed lyric before suggesting alternatives.
+
 **1.3.7**
 - Show the lyric provider on the singing screen and in Song Info, including cached songs.
 - Match international titles with the same Apple track in Taiwan. Prefer Chinese titles and pinyin on stage, keep English titles in Song Info and check the recording length when selecting lyrics.

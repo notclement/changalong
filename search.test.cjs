@@ -11,7 +11,7 @@ let rows = [], requests = [], opened;
 ctx.reply = path => { requests.push(path); return rows };
 ctx.capture = r => opened=r;
 vm.runInContext(source.split('/* ---------- boot')[0]+
-  'api=window.reply; aiVariants=aiInitials=async()=>[]; window.realFind=itunesFind; itunesFind=async()=>null; singerZh=async()=>""; toast=()=>{}; openRecord=window.capture;'+
+  'if(typeof recoverTitle==="function")window.recover={recoverTitle,aiInitials,searchTerms}; api=window.reply; aiVariants=aiInitials=async()=>[]; window.realFind=itunesFind; itunesFind=async()=>null; singerZh=async()=>""; toast=()=>{}; openRecord=window.capture;'+
   'window.test={useApple:f=>{jsonp=f;itunesFind=window.realFind},lyricLang:typeof lyricLang==="function"?lyricLang:null,alternateLanguage:typeof alternateLanguage==="function"?alternateLanguage:null,sharedMeaning:typeof sharedMeaning==="function"?sharedMeaning:null,fromShortcut,matchLocal,findByMeta,prefs,doSearch,openFromMeta,results:()=>lastResults};}',ctx);
 const {matchLocal,findByMeta,prefs,doSearch,openFromMeta,results} = ctx.test;
 const catalog=ctx.KTV_CATALOG, tally={};
@@ -199,5 +199,36 @@ async function interactions(){
   assert.equal(opened,null);
   assert.match(nodes['#results'].innerHTML,/No matching live recording/);
   console.log('Verified titles, mismatched Apple IDs and live recording guards passed');
-  console.log('Search interactions passed');
+  if (!ctx.recover) return;
+  const {recoverTitle,aiInitials,searchTerms}=ctx.recover;
+   let count=0, suggestion='晴天|晴天|周杰伦';
+   ctx.fetch=async url=>{
+     if (!url.includes('/search?')) return Response.json([]);
+     count++;
+     return suggestion===null ? new Response(null,{status:429}) : Response.json({suggestions:suggestion});
+   };
+   const candidates=Object.assign(async title=>[row(title,'周杰伦')],{check:noop,failed:()=>false});
+   const recovered=await recoverTitle('Qing Tian','Jay Chou',[],candidates);
+   assert.equal(recovered[0].trackName,'晴天');
+   assert.equal(recovered.sure,false);
+   await recoverTitle('Qing Tian','Jay Chou',Object.assign([],{sure:true}),candidates);
+   await recoverTitle('Qing Tian (Live)','Jay Chou',[],candidates);
+   assert.equal(count,1);
+   assert.equal((await recoverTitle('Different Title','Jay Chou',[],candidates)).length,0);
+   assert.equal((await recoverTitle('Qing Tian','JJ Lin',[],candidates)).length,0);
+   suggestion='晴天|周杰伦|Mandarin';
+   assert.equal((await aiInitials('qt')).length,1);
+   assert.equal((await aiInitials('other')).length,0);
+   suggestion=null;
+   assert.equal((await recoverTitle('Qing Tian','Jay Chou',[],candidates)).length,0);
+   const tagged='难解 (没赶上今生 我就等轮回)';
+   assert.equal(searchTerms(tagged+' 陆承宇',[]).title,tagged);
+   const prior=count;
+   const chorus=await recoverTitle(tagged,'陆承宇',[],candidates);
+   assert.equal(chorus.hint,'难解');
+   assert.equal(chorus.length,0);
+   assert.equal(count,prior);
+   assert.equal((await recoverTitle(tagged,'周杰伦',[],candidates)).sure,false);
+   console.log('DeepSeek fallback, manual selection, chorus and quota checks passed');
+   console.log('Search interactions passed');
 }

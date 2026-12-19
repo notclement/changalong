@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB or LyricPinyin, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.7';
+const VERSION = '1.3.10';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -414,6 +414,82 @@ async function localizedResults(meta,title,artist,query,existing=[]) {
   }
   return order();
 }
+// Some releases append a line from the chorus in parentheses. Use the
+// shorter title for discovery, keeping any other singer a manual choice.
+function chorusHint(title) {
+  if (versionTag(title) || edition(title)) return null;
+  const parts=title.match(/^([^()（）]{1,48}?)\s*[(（]([\u3400-\u9fff\s，,。！？!?]{6,60})[)）]$/);
+  if (!parts || !zhPart(parts[1]) || /版|主題曲|主题曲|片尾曲|插曲/.test(parts[2])) return null;
+  const words=squash(parts[2]);
+  return words.length>=6 ? {base:parts[1].trim(),words} : null;
+}
+async function chorusChoices(hint,artist,query,onStep) {
+  const pool=new Map(), names=artist?[artist]:[];
+  onStep?.('Checking the shorter title and lyric…');
+  const relevant=r=>sameSong(r,hint.base) && !edition(r.trackName) &&
+    !versionTag(r.trackName+' '+(r.albumName||''));
+  for (const t of new Set([hint.base,simplified(hint.base),traditional(hint.base)])) {
+    for (const r of await query(t)) if (relevant(r)) pool.set(r.id,r);
+  }
+  const sameWords=r=>squash((r.syncedLyrics || r.plainLyrics || '').replace(/\[[^\]]*\]|<[^>]*>/g,'')).includes(hint.words);
+  if (![...pool.values()].some(r=>sameWords(r) && sameSinger(r,names))) {
+    await supplement(pool,hint.base,artist,names,query,onStep);
+  }
+  const candidates=[...pool.values()].filter(relevant);
+  const list=orderMatches(candidates.filter(r=>sameWords(r) || sameSinger(r,names)),hint.base,names);
+  list.sure=false;
+  list.hint=hint.base;
+  return list;
+}
+// Suggestions never authorize automatic playback. Only show a provider
+// recording after the pronunciation or a bilingual credit confirms the title.
+async function searchSuggestions(params) {
+  const ctl=new AbortController(), timer=setTimeout(()=>ctl.abort(),6500);
+  try {
+    const res=await fetch(MEANING_ORIGIN+'/search?'+new URLSearchParams(params),
+      {signal:ctl.signal,credentials:'omit',referrerPolicy:'no-referrer'});
+    return res.ok ? (await res.json()).suggestions || '' : '';
+  } catch { return ''; }
+  finally { clearTimeout(timer); }
+}
+
+async function recoverTitle(title,artist,list,query,onStep) {
+  if (list.sure || list.matched || query.failed() || versionTag(title) || edition(title)) return list;
+  const hint=chorusHint(title);
+  if (hint) {
+     const shorter=await chorusChoices(hint,artist,query,onStep);
+     return shorter.length || !list.length ? shorter : list;
+   }
+  if (!title || !MEANING_ORIGIN || !/^[a-z][a-z '’.-]{2,99}$/i.test(title) ||
+      (!artist && !title.includes(' ')) || list.some(r=>sameSong(r,title))) return list;
+  onStep?.('Checking alternate Chinese titles…');
+  const text=await searchSuggestions({title,artist:artist||''});
+  query.check();
+  for (const line of text.split('\n').slice(0,3)) {
+    const [zh,tw,singer]=line.split('|');
+    if (!zh || !singer || !zhPart(zh) || squash(zh)!==squash(tw)) continue;
+    const names=artist ? [artist] : [singer];
+    const confirmed=r=>{
+      const pair=bilingualTitle(r.trackName);
+      return pair && squash(pair.latin)===squash(title) && squash(pair.chinese)===squash(zh) && sameSinger(r,names);
+    };
+    const phonetic=pyKeys(zh).full===squash(title);
+    const pool=new Map();
+    for (const term of new Set([zh,tw])) {
+      for (const r of await query(term)) if (sameSinger(r,names) &&
+        (sameSong(r,zh) || confirmed(r)) && !edition(r.trackName) &&
+        !versionTag(r.trackName+' '+(r.albumName||''))) pool.set(r.id,r);
+      if (pool.size && phonetic) break;
+    }
+    const rows=[...pool.values()];
+    if (!rows.length || !(phonetic || rows.some(confirmed) || list.some(confirmed))) continue;
+    const result=orderMatches(rows,zh,names);
+    result.sure=false;
+    result.ai=true;
+    return result;
+  }
+  return list;
+}
 async function findByMeta(title, artist, onStep, duration) {
   ({title,artist} = songLabel(title,artist));
   const T = cleanT(title), A = (artist || '').trim(), names = A ? [A] : [];
@@ -460,10 +536,13 @@ async function findByMeta(title, artist, onStep, duration) {
       names.push(it.zhArtist);
       store.set('itname.'+A,it.zhArtist);
     }
-    const zh = it?.zhArtist || (!pool.size && await singerZh(A,T));
+    const zh = it?.zhArtist || (!MEANING_ORIGIN && !pool.size && await singerZh(A,T));
     if (zh && !ordered().sure) add(await query(T+' '+zh));
   }
-  if (pool.size) return duration ? ordered() : preferChinese(ordered(),title,names);
+  query.check();
+  const choices=pool.size && !duration ? preferChinese(ordered(),title,names) : ordered();
+  const recovered=await recoverTitle(title,A,choices,query,onStep);
+  if (pool.size || recovered.length || recovered.hint) return recovered;
   if (query.failed()) throw Error('Lyrics providers unavailable');
   const other = await findVariants(T,A,onStep,query);
   other.sure = false;
@@ -485,8 +564,8 @@ async function findVariants(title, artist, onStep, searchQ = makeSearch()) {
     const hit = await tryQ(q, want); if (hit) return hit;
   }
   // the AI: the Chinese title (if Shazam gave English/romanised), other titles the song goes by, and other singers' versions
-  onStep && onStep('Asking the AI for other names and versions…');
-  const vs = await aiVariants(title, artist, () => onStep && onStep('The free AI is busy, trying again in a few seconds…'));
+  if (!MEANING_ORIGIN) onStep && onStep('Asking the AI for other names and versions…');
+  const vs = MEANING_ORIGIN ? [] : await aiVariants(title, artist, () => onStep && onStep('The free AI is busy, trying again in a few seconds…'));
   searchQ.check();
   const wants = [zt].concat(vs.map(v => v.s));
   const okAny = r => wants.some(w => sameSong(r, w));
@@ -554,6 +633,11 @@ function resultRows(list, limit) {
   return rows.join('');
 }
 function renderResults(list, q) {
+  if (!list.length && list.hint) {
+    lastResults=[];
+    $('#results').innerHTML='<p class="msg">No confirmed lyrics for “'+esc(list.hint)+'” with this singer or lyric. Try searching just “'+esc(list.hint)+'”.</p>';
+    return;
+  }
   if (!list.length && list.near && list.near.length) {
     lastResults = list.near;
     $('#results').innerHTML = '<p class="msg">No exact match for “' + esc(q) + '”.</p><div class="sec">Closest results</div>' + resultRows(list.near,15);
@@ -693,6 +777,8 @@ async function openFromMeta(e) {
   } catch (err) { if (seq === searchSeq) toast('Couldn’t reach the lyrics server'); }
 }
 function searchTerms(q, local) {
+  const tagged=q.match(/^(.+[）)])(?:\s+(.+))?$/);
+  if (tagged && chorusHint(tagged[1])) return {title:tagged[1],artist:tagged[2]||'',terms:[q,tagged[1]]};
   const label = songLabel(q);
   if (label.title !== q) {
     const title = cleanT(label.title);
@@ -770,7 +856,11 @@ async function doSearch(q) {
       if (seq !== searchSeq) return;
     }
     let list = orderMatches([...pool.values()],title,names,null,version);
-    if (!list.length && !local.length) {
+    if (!local.length || chorusHint(title)) {
+      list=await recoverTitle(title,artist,list,query,message);
+      query.check();
+    }
+    if (!list.length && !local.length && !list.hint) {
       if (query.failed()) throw Error('Lyrics providers unavailable');
       if (/^[a-z]{2,10}$/.test(ini) && !/\s/.test(q) && !alias(q)) {
         message('Checking pinyin initials…');
@@ -785,7 +875,7 @@ async function doSearch(q) {
       list = await findVariants(title,artist,message,query);
     }
     if (seq !== searchSeq) return;
-    if (list.length || !local.length) renderResults(list,q);
+    if (list.hint || list.length || !local.length) renderResults(list,q);
     else $('#results').innerHTML = '';
     if (sugg) $('#results').insertAdjacentHTML('afterbegin',sugg);
   } catch (err) {
@@ -1421,17 +1511,17 @@ async function aiVariants(title, artist, onWait) {
 }
 // Pinyin initials → song titles. The AI suggests; every title is checked against the initials here, so wrong guesses never show.
 async function aiInitials(q, onWait) {
-  const ck = 'aiini.' + q, cached = store.get(ck, null); if (cached) return cached;
+  const ck = (MEANING_ORIGIN ? 'dsini.' : 'aiini.') + q, cached = store.get(ck, null); if (cached) return cached;
   const prompt = 'List up to 10 well-known Chinese songs (Mandarin or Cantonese) whose title, written in Chinese characters, has pinyin initials exactly "' + q +
     '" (one letter per character, ' + q.length + ' characters). Reply with one song per line as: Title|Singer|Mandarin or Cantonese. Use Simplified Chinese. No numbering, no other text.';
-  const t = await aiText(prompt, onWait, x => x.includes('|'));
-  if (t == null) return null;
+  const t = MEANING_ORIGIN ? await searchSuggestions({initials:q}) : await aiText(prompt, onWait, x => x.includes('|'));
+  if (!t) return null;
   const out = [], seen = new Set();
   for (const line of t.split(/\n+/)) {
     const [title, artist, lang] = line.replace(/^[\s\d.、)*-]+/, '').split('|').map(x => (x || '').trim());
     if (!title || ![...title].some(isZh)) continue;
     const ini = pyKeys(title).ini, k = simp(title) + '|' + simp(artist);
-    if (seen.has(k) || !(ini === q || (q.length >= 3 && ini.startsWith(q)))) continue;
+    if (seen.has(k) || !(ini === q || (!MEANING_ORIGIN && q.length >= 3 && ini.startsWith(q)))) continue;
     seen.add(k); out.push({ title: simp(title), artist: simp(artist || ''), yue: /cantonese|粤/i.test(lang || ''), ai: true, exact: ini === q });
   }
   out.sort((a, b) => b.exact - a.exact);
