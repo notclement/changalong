@@ -80,6 +80,10 @@ Made by [Clement](https://www.linkedin.com/in/clementsg).
 
 ## Changelog
 
+**1.3.15**
+
+- Return a Shortcut result only to the tab that requested it on the same app version. Keep the current search in the updated tab when releases differ.
+
 **1.3.14**
 
 - Recognize English and Chinese artist credits across Shazam, song search and lyric results. Common aliases load locally. New catalog links require the same recording and artist across Apple storefronts. Unverified suggestions remain manual.

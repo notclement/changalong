@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB or LyricPinyin, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.14';
+const VERSION = '1.3.15';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -1795,25 +1795,45 @@ async function fromShortcut() {
   const title = (p.get('title') || '').trim(), artist = (p.get('artist') || '').trim(), q = (p.get('q') || '').trim();
   if (!title && !q) return false;
   history.replaceState(null, '', location.pathname);
-  const waiting = Date.now() - store.get('listenAt', 0) < 180000;
-  if (waiting && history.length <= 1) {
-    store.set('listenAt', 0); store.set('pending', { title, artist, q, at: Date.now() });
-    log('handing song to the waiting tab, closing this one');
-    window.close();
-    await new Promise(r => setTimeout(r, 600));
-    store.set('pending', null);                                     // still here: closing wasn't allowed
+  const request=store.get('shortcutRequest',null);
+  const now=Date.now();
+  // A callback must never hand new metadata to an older matcher. Legacy
+  // tabs only write listenAt, so also reject tickets superseded by those tabs.
+  const waiting=request?.version===VERSION && request.id && request.id!==listenId &&
+    now>=request.at && now-request.at<180000 && request.at>store.get('listenAt',0);
+  store.set('shortcutRequest',null);
+  store.set('listenAt',0);
+  if (waiting && history.length<=1) {
+    const key='shortcutSong';
+    store.set(key,{title,artist,q,at:now,id:request.id});
+    if(store.get(key,null)?.id===request.id) {
+      window.close();
+      // If Safari kept this tab open, handle an unclaimed song here.
+      await new Promise(r=>setTimeout(r,600));
+      if(store.get(key,null)?.id!==request.id)return true;
+      store.set(key,null);
+    }
   }
   return loadShortcutSong(title, artist, q);
 }
+let listenId='';
 function takePending() {
-  const pd = store.get('pending', null); if (!pd || Date.now() - pd.at > 300000) return;
-  store.set('pending', null); log('song handed over from the Shortcut tab', pd.title);
+  if(!listenId)return;
+  const key='shortcutSong';
+  const pd=store.get(key,null);
+  if(pd?.id!==listenId)return;
+  listenId='';
+  store.set(key,null);
+  if(Date.now()-pd.at>300000)return;
   show('browse'); loadShortcutSong(pd.title, pd.artist, pd.q);
 }
 addEventListener('visibilitychange', () => { if (!document.hidden) takePending(); });
 addEventListener('pageshow', takePending); addEventListener('focus', takePending);
-addEventListener('storage', e => { if (e.key && e.key.endsWith('pending') && !document.hidden) takePending(); });
-for (const id of ['#bListen', '#bListen2']) $(id).addEventListener('click', () => store.set('listenAt', Date.now()));
+addEventListener('storage', e => { if (listenId && e.key==='pk.shortcutSong' && !document.hidden) takePending(); });
+for (const id of ['#bListen', '#bListen2']) $(id).addEventListener('click', () => {
+  listenId=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+  store.set('shortcutRequest',{version:VERSION,id:listenId,at:Date.now()});
+});
 async function loadShortcutSong(title, artist, q) {
   if (q) { $('#q').value=q; syncClear(); return doSearch(q); }
   const seq = cancelSearch();

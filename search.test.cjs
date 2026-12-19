@@ -294,5 +294,19 @@ async function interactions(){
    assert.equal((await findByMeta('山海','Sky Song')).sure,false);
    catalog(73);
    assert.equal((await findByMeta('山海','Sky Song')).sure,true);
+   // A previous release may still be open in the tab that ran Listen.
+   ctx.history.length=1;
+   ctx.close=()=>assert.fail('must keep the new callback open');
+   ctx.location.search='?'+new URLSearchParams({title:'如常',artist:"The Landlord's Cats"});
+   rows=[sample('如常','房东的猫',931,350)];
+   for(const version of [null,'1.3.13']) {
+     storage.set('pk.listenAt',JSON.stringify(version ? 0 : Date.now()));
+     storage.set('pk.shortcutRequest',JSON.stringify(version && {id:'older',version,at:Date.now()}));
+     opened=null;
+     await ctx.test.fromShortcut();
+     assert.equal(opened?.key,'l931');
+     assert.equal(storage.has('pk.pending'),false);
+   }
+   console.log('Legacy and mismatched Shortcut tabs passed');
    console.log('Search interactions passed');
 }
