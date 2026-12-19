@@ -272,3 +272,9 @@ html,body,button,a,input,.seg,#stage{touch-action:manipulation}
 .res .art{background-size:cover;background-position:center}
 .res .art.img{color:transparent;box-shadow:0 2px 8px #0004}
 .iart{display:block;width:120px;height:120px;border-radius:14px;margin:4px auto 12px;object-fit:cover;box-shadow:0 8px 24px #0006}
+
+#translation{overflow-wrap:anywhere}
+#translation p{margin:0;padding:12px 0;border-bottom:1px solid var(--faint);line-height:1.45}
+#translation span{display:block;color:var(--hl);margin-top:4px;font-size:15px}
+
+#aTrans[aria-expanded="true"]{position:sticky;top:6px;z-index:2;box-shadow:0 2px 8px #0003}

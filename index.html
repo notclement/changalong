@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.3.15">
+<link rel="stylesheet" href="app.css?v=1.3.16">
 </head>
 <body>
 <div class="app">
@@ -83,7 +83,7 @@
   <h3>Characters</h3><div class="seg" id="segScript"><button data-v="simp">Simplified 简体</button><button data-v="orig">As written</button></div>
   <h3>Theme</h3><div class="seg" id="segSkin"><button data-v="dark">Dark</button><button data-v="light">Light</button><button data-v="light dark">Auto</button></div>
   <h3>Song meanings</h3>
-  <p class="note">DeepSeek explains the lyrics in Song Info. Meanings are cached and shared across listeners.</p>
+  <p class="note">DeepSeek explains the lyrics and translates them into English on request. Results are cached and shared across listeners.</p>
   <p id="fixNote" class="note">Wrong pinyin? Press and hold a syllable to pick another reading (多音字). Your fix is saved for that song.</p>
   <button class="link" id="bInfo" style="padding-left:0">What do the tags mean?</button> <button class="link" id="bHowListen2">Shortcut setup</button>
   <p class="about-app">ChàngAlong <span id="appVer"></span> · by <a href="https://www.linkedin.com/in/clementsg" target="_blank" rel="noopener">Clement</a></p>
@@ -94,7 +94,8 @@
   <h2 id="iT"></h2><div class="ip" id="iP"></div><div class="ia" id="iEnglish" lang="en" hidden></div><div class="ia" id="iA"></div><div class="itags" id="iTags"></div>
   <a id="lyricSource" class="link" target="_blank" rel="noopener noreferrer" hidden>Lyrics from LyricPinyin ↗</a>
   <h3>What it's about</h3><div id="about" class="about"></div>
-  <a class="btn ghost" id="aTrans" target="_blank" rel="noopener" style="margin-top:14px">Translate the lyrics</a>
+  <button class="btn ghost" id="aTrans" aria-controls="translation" aria-expanded="false" style="margin-top:14px">Translate lyrics to English</button>
+  <div id="translation" hidden></div>
   <div id="verList" hidden></div></section>
 
 <section class="sheet" id="shHow" aria-label="Shortcut setup"><div class="grab"></div><h2>Set up “Listen” (once)</h2>
@@ -149,11 +150,11 @@
 <div class="pop" id="pop"><p>Reading for <b id="popH"></b></p><div class="chips" id="popC"></div></div>
 <div class="toast" id="toast" role="status"></div>
 
-<script src="vendor/pinyin-pro.js?v=1.3.15"></script>
-<script src="vendor/t2s.js?v=1.3.15"></script>
-<script src="vendor/s2t.js?v=1.3.15"></script>
-<script src="vendor/ko-rom.js?v=1.3.15"></script>
-<script src="vendor/catalog.js?v=1.3.15"></script>
-<script src="app.js?v=1.3.15"></script>
+<script src="vendor/pinyin-pro.js?v=1.3.16"></script>
+<script src="vendor/t2s.js?v=1.3.16"></script>
+<script src="vendor/s2t.js?v=1.3.16"></script>
+<script src="vendor/ko-rom.js?v=1.3.16"></script>
+<script src="vendor/catalog.js?v=1.3.16"></script>
+<script src="app.js?v=1.3.16"></script>
 </body>
 </html>

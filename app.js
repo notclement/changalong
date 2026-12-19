@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB or LyricPinyin, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.15';
+const VERSION = '1.3.16';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -1276,6 +1276,7 @@ async function loadThai(){
   finally { clearTimeout(timer); }
 }
 function openRecord(rec, alts, plainThai=false) {
+  if(pendingRelease && song?.key!==rec.key && switchRelease({rec,alts}))return;
   const opening=++openSequence, seq=searchSeq;
   const lang = detectLang(rec.lrc.replace(/\[[^\]]*\]|<[^>]*>/g, ''));
   if(lang==='th' && !thaiReader && !plainThai) {
@@ -1626,12 +1627,15 @@ $('#bReset').onclick = () => { if (!song) return; store.set(offKey(), 0); $('#of
 /* ---------- song info: AI write-up of what it's about, translate lyrics ---------- */
 // Set only the deployed Worker origin here. Leave empty to disable shared lookups.
 const MEANING_ORIGIN = location.origin === 'https://sing.clement.sg' ? 'https://changalong-meanings.clement-392.workers.dev' : '';
+function providerId(s) {
+  return /^(?:l[1-9]\d{0,11}|p\d{1,20}|a\d{13}[a-f0-9]{8})$/.test(s.key) ? s.key.replace(/^l/,'') : '';
+}
 async function sharedMeaning(s) {
-  if (!MEANING_ORIGIN || !/^(?:l[1-9]\d{0,11}|p\d{1,20}|a\d{13}[a-f0-9]{8})$/.test(s.key)) return null;
+  if (!MEANING_ORIGIN || !providerId(s)) return null;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
-    const id = s.key.startsWith('l') ? s.key.slice(1) : s.key;
+    const id = providerId(s);
     const response = await fetch(MEANING_ORIGIN+'/meaning/'+id, {
       signal:controller.signal, credentials:'omit', referrerPolicy:'no-referrer'
     });
@@ -1708,6 +1712,61 @@ async function loadAbout(s) {
   }
   if(song===s)box.textContent=text || 'No write-up available for this song right now.';
 }
+const translating=new Map();
+async function translatedLines(s) {
+  const key='translation.en.'+s.key;
+  const cached=store.get(key,null);
+  if(cached)return cached;
+  if(!translating.has(key)) {
+    const task=(async()=>{
+      const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),60000);
+      try {
+        const r=await fetch(MEANING_ORIGIN+'/translation/'+providerId(s),
+          {signal:ctl.signal,credentials:'omit',referrerPolicy:'no-referrer'});
+        if(!r.ok)return null;
+        const {translation}=await r.json();
+        if(!Array.isArray(translation) || !translation.length ||
+          !translation.every(pair=>Array.isArray(pair) && pair.length===2 && pair.every(v=>typeof v==='string' && v.trim())))return null;
+        store.set(key,translation);
+        return translation;
+      } finally {clearTimeout(timer);}
+    })().finally(()=>translating.delete(key));
+    translating.set(key,task);
+  }
+  return translating.get(key);
+}
+let translationView=0;
+function translationPanel(expanded) {
+  translationView++;
+  const button=$('#aTrans'),panel=$('#translation');
+  button.setAttribute('aria-expanded',String(expanded));
+  button.textContent=expanded?'Hide translation':'Translate lyrics to English';
+  panel.hidden=!expanded;
+  panel.textContent=expanded?'Translating with DeepSeek…':'';
+}
+$('#aTrans').onclick=async()=>{
+  const s=song,panel=$('#translation');
+  if(!s || !providerId(s) || !MEANING_ORIGIN)return;
+  translationPanel($('#aTrans').getAttribute('aria-expanded')!=='true');
+  if(panel.hidden)return;
+  const view=translationView;
+  const pairs=await translatedLines(s).catch(()=>null);
+  if(song!==s || view!==translationView)return;
+  const translations=new Map(pairs || []);
+  const lines=parseLRC(s.lrc).lines.map(l=>l.text).filter(text=>!CREDIT.test(simplified(text)));
+  if(!lines.length || !lines.every(text=>translations.has(text))) {
+    panel.textContent='Translation unavailable. Your original lyrics are still here.';
+    if(pairs)store.set('translation.en.'+s.key,null);
+    $('#aTrans').textContent='Retry translation';
+    $('#aTrans').setAttribute('aria-expanded','false');
+    panel.hidden=false;
+    return;
+  }
+  panel.innerHTML='<p class="note">English translation by DeepSeek</p>'+lines.map(text=>{
+    const en=translations.get(text);
+    return '<p>'+esc(simp(text))+(en===text?'':'<span lang="en">'+esc(en)+'</span>')+'</p>';
+  }).join('');
+};
 function renderInfoTitle(s) {
   $('#iT').textContent = simp(s.title) || 'Lyrics';
   $('#iP').textContent = titleReading(s.title,s.lang);
@@ -1729,8 +1788,8 @@ function openSongInfo() {
     source.textContent = 'Lyrics from '+song.provider+' ↗';
   }
   else source.removeAttribute('href');
-  const lyr = song.lines.filter(l => !l.credit).map(l => l.text).join('\n').slice(0, 4500);
-  $('#aTrans').href = 'https://translate.google.com/?sl=auto&tl=en&op=translate&text=' + encodeURIComponent(lyr);
+  translationPanel(false);
+  $('#aTrans').hidden=!MEANING_ORIGIN || !providerId(song);
   const alts = song.alts && song.alts.length > 1 ? song.alts : null;
   $('#verList').innerHTML = alts ? alts.map(r => resultRow(r, keyOf(r) === song.key ? 'Playing' : null)).join('') : '<p class="msg">No other versions found. Use search on the main screen to try a different spelling.</p>';
   open('#shVer'); $('#shVer').scrollTop = 0;
@@ -1857,11 +1916,76 @@ async function loadShortcutSong(title, artist, q) {
   return true;
 }
 
+// A service worker can upgrade in the background. Only replace the page on
+// an idle home screen or when the listener has chosen a different recording.
+let pendingRelease='', switchingRelease=false;
+function switchRelease(next) {
+  if(!pendingRelease || switchingRelease)return switchingRelease;
+  try {
+    const version=pendingRelease;
+    if(next)sessionStorage.setItem('ca.resume',JSON.stringify({...next,version,at:Date.now()}));
+    else sessionStorage.removeItem('ca.resume');
+    switchingRelease=true;
+    location.replace(location.pathname+'?caUpdate='+encodeURIComponent(version));
+    return true;
+  } catch {switchingRelease=false;return false;}
+}
+function resumeRelease() {
+  const version=new URLSearchParams(location.search).get('caUpdate');
+  if(!version)return false;
+  history.replaceState(null,'',location.pathname);
+  try {
+    const next=JSON.parse(sessionStorage.getItem('ca.resume'));
+    sessionStorage.removeItem('ca.resume');
+    if(next?.version!==version || !next.rec?.key || Date.now()-next.at>120000)return false;
+    openRecord(next.rec,next.alts);
+    return true;
+  } catch {return false;}
+}
+function updateIfIdle() {
+  if(!pendingRelease || document.hidden || song || $('#browse').hidden || $('#q').value ||
+     document.activeElement===$('#q') || $('#results').textContent || $('#veil').classList.contains('show') ||
+     Date.now()-store.get('shortcutRequest',null)?.at<180000)return;
+  switchRelease();
+}
+function watchReleases() {
+  const sw=navigator.serviceWorker;
+  let lastCheck=Date.now(),idleTimer;
+  const ask=()=>sw.controller?.postMessage('app-version');
+  const schedule=()=>{
+    clearTimeout(idleTimer);
+    if(pendingRelease)idleTimer=setTimeout(updateIfIdle,2500);
+  };
+  sw.addEventListener('message',e=>{
+    if(e.source!==sw.controller || e.data?.type!=='app-version')return;
+    const v=e.data.version;
+    if(!/^\d+\.\d+\.\d+$/.test(v) || v.localeCompare(VERSION,'en',{numeric:true})<=0)return;
+    pendingRelease=v;
+    schedule();
+  });
+  sw.addEventListener('controllerchange',ask);
+  sw.register('sw.js',{updateViaCache:'none'}).then(reg=>{
+    ask();
+    const check=()=>{
+      if(document.hidden)return;
+      schedule();
+      if(Date.now()-lastCheck<60000)return;
+      lastCheck=Date.now();
+      reg.update().catch(()=>{});
+    };
+    setInterval(check,300000);
+    document.addEventListener('visibilitychange',check);
+    addEventListener('pageshow',check);
+    addEventListener('online',check);
+    for(const event of ['pointerdown','keydown','input','focusout'])document.addEventListener(event,schedule);
+  }).catch(e=>log('sw failed',e.name));
+}
+
 /* ---------- boot ---------- */
 $('.stage-wrap').addEventListener('scroll', e => { e.currentTarget.scrollTop = 0; });
 applyPrefs(); renderLists(); show('browse'); requestAnimationFrame(tick);
-fromShortcut();
+if(!resumeRelease())fromShortcut();
 if (!PP()) toast('Pinyin engine failed to load');
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(e => log('sw failed', e));
+if ('serviceWorker' in navigator && location.protocol === 'https:') watchReleases();
 log('ready');
 }

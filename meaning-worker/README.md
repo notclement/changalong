@@ -27,3 +27,7 @@ The /artist route checks paired localized Apple credits. It starts with a server
 The /lrclib, /amll and /lyrics routes cache positive searches per Cloudflare location for up to six hours for synced results and ten minutes for plain text. Browser reuse lasts five minutes. The client can still reach LRCLIB directly during a Worker outage. Empty lyric results and provider failures are not stored.
 
 Once a day per active object instance, a meaning or search request starts an asynchronous balance check. The Worker logs only low, ok or unknown. The low threshold is ten yuan or approximately US$1.40 in combined funds. No balance details go to the browser.
+
+## In-app translation
+
+GET /translation/{id} accepts the same provider IDs as song meanings. It fetches the recording independently, sends unique lyric lines to DeepSeek, and returns pairs of source text and English text. Only complete responses are cached. The same daily cap covers meanings and translations, with separate cache keys for each. Inputs over 180 unique lines or 9,000 characters are declined rather than truncated.

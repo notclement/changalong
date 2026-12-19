@@ -160,3 +160,28 @@ assert.equal(await artist({...a,title:'未收录歌名'}).then(r=>r.json()),null
 assert.equal(await artist({...a,title:'另一个歌名'}).then(r=>r.json()),null);
 assert.equal(failures,1);
 console.log('Preverified recording catalog and provider cooldown passed');
+
+const translation=(id,origin=env.APP_ORIGIN)=>worker.fetch(new Request('https://test.invalid/translation/'+id,{headers:{Origin:origin}}),env);
+assert.equal((await translation('1?lyrics=x')).status,404);
+assert.equal((await translation('1','https://example.org')).status,403);
+assert.equal((await translation('1')).status,429);
+env.DAILY_LIMIT='5';
+let translations=0;
+globalThis.fetch=async(url,opts)=>{
+  if(url.startsWith('https://lrclib.net/api/get/'))return Response.json({id:Number(url.split('/').pop()),
+    syncedLyrics:'[00:00]作詞：作者\n[00:01]<00:01>星星\n[00:02]月亮\n[00:03]星星'});
+  assert.equal(url,'https://api.deepseek.com/chat/completions');
+  const body=JSON.parse(opts.body);
+  assert.deepEqual(JSON.parse(body.messages[1].content),{0:'星星',1:'月亮'});
+  ++translations;
+  return Response.json({choices:[{finish_reason:'stop',message:{content:translations===1?'{"0":"Stars"}':'{"0":"Stars","1":"Moon"}'}}]});
+};
+assert.equal((await translation(2)).status,502);
+const pairRequests=await Promise.all([translation(2),translation(2)]);
+for(const r of pairRequests)assert.deepEqual((await r.json()).translation,[['星星','Stars'],['月亮','Moon']]);
+assert.equal(translations,2);
+assert.equal((await request(2)).headers.get('X-Meaning-Cache'),'HIT');
+assert.equal((await translation(3)).status,200);
+assert.equal((await request(9)).status,429);
+assert.equal((await translation(2)).headers.get('X-Meaning-Cache'),'HIT');
+console.log('Translation validation, coalescing, separate cache keys and shared daily cap passed');

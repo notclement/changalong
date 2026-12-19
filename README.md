@@ -16,7 +16,7 @@ Sing Chinese songs at karaoke without reading Chinese. Lyrics show pinyin under 
 - Lyrics in time with the music: tap the line being sung once, then it scrolls by itself
 - Duet colours (Him / Her / Both) and a 3-2-1 countdown after instrumentals
 - Search by title, artist, full pinyin for catalogue and recent songs (qing tian), or initials (`nnmat` → 你那么爱她)
-- Short AI summary of what a song is about, and one-tap lyric translation
+- Short AI summary of what a song is about, and optional in-app English translation
 - Works offline for songs you've opened
 
 ## Set up Listen (once)
@@ -79,6 +79,11 @@ Tested on iPhone 17 Pro Max only, in Safari and Chrome. Listen opens songs in yo
 Made by [Clement](https://www.linkedin.com/in/clementsg).
 
 ## Changelog
+
+**1.3.16**
+
+- Check for updates while the app is visible. Apply a new version on the idle home screen or when opening the next recording, preserving the current song.
+- Tap Translate lyrics to English in Song Info to read a line-by-line translation. Hide it any time. Translations use DeepSeek and share the song meaning quota.
 
 **1.3.15**
 
