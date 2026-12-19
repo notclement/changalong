@@ -80,6 +80,10 @@ Made by [Clement](https://www.linkedin.com/in/clementsg).
 
 ## Changelog
 
+**1.3.18**
+
+- Use small, muted English captions while singing. Keep the full translation in Song Info.
+
 **1.3.17**
 
 - Search StreetVoice when the other providers miss a recording. Use artist and title checks before opening. For untimed lyrics choose estimated scrolling or Manual.
