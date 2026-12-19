@@ -80,6 +80,10 @@ Made by [Clement](https://www.linkedin.com/in/clementsg).
 
 ## Changelog
 
+**1.3.19**
+
+- Enable Show translations in Settings to load English captions automatically for each song. The setting starts off and is saved on this device. Song Info keeps the song meaning.
+
 **1.3.18**
 
 - Use small, muted English captions while singing. Keep the full translation in Song Info.

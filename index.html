@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.3.18">
+<link rel="stylesheet" href="app.css?v=1.3.19">
 </head>
 <body>
 <div class="app">
@@ -78,12 +78,15 @@
   <h3>Highlight</h3><div class="seg" id="segHl"><button data-v="sweep">Sweep across words</button><button data-v="line">Whole line</button></div><p class="note">Whole line lights up the line being sung at once, for songs whose word timing feels off.</p>
   <h3>Text size</h3><div class="row sizer"><button class="szb" id="bSzDn" aria-label="Smaller text">A</button><input type="range" id="size" min="24" max="60" step="2" aria-label="Text size"><button class="szb bigA" id="bSzUp" aria-label="Bigger text">A</button><span class="sample" id="sizeV"></span></div>
   <h3>Show</h3><div class="seg" id="segMode"><button data-v="m-both">汉字 + pinyin</button><button data-v="m-py">Pinyin only</button></div>
+  <h3 id="translationLabel">Show translations</h3>
+  <div class="seg" id="segTranslations" role="group" aria-labelledby="translationLabel"><button data-v="off">Off</button><button data-v="on">On</button></div>
+  <p class="note">Automatically show small English captions under the lyrics while singing.</p>
   <div id="offRow"><h3>Sync offset for this song</h3><div class="row"><b id="offV">0.0 s</b><span class="muted">Saved per song</span><button class="link" id="bReset">Reset</button></div></div>
   <div id="sungRow"><h3>This song is sung in</h3><div class="seg" id="segSung"><button data-v="cmn">Mandarin 普通话</button><button data-v="yue">Cantonese 粤语</button></div><p class="note">Cantonese shows jyutping (e.g. nei5 hou2: the number is the tone). Remembered for this song.</p></div>
   <h3>Characters</h3><div class="seg" id="segScript"><button data-v="simp">Simplified 简体</button><button data-v="orig">As written</button></div>
   <h3>Theme</h3><div class="seg" id="segSkin"><button data-v="dark">Dark</button><button data-v="light">Light</button><button data-v="light dark">Auto</button></div>
   <h3>Song meanings</h3>
-  <p class="note">DeepSeek explains the lyrics and translates them into English on request. Results are cached and shared across listeners.</p>
+  <p class="note">DeepSeek provides song meanings and optional English captions. Results are cached and shared across listeners.</p>
   <p id="fixNote" class="note">Wrong pinyin? Press and hold a syllable to pick another reading (多音字). Your fix is saved for that song.</p>
   <button class="link" id="bInfo" style="padding-left:0">What do the tags mean?</button> <button class="link" id="bHowListen2">Shortcut setup</button>
   <p class="about-app">ChàngAlong <span id="appVer"></span> · by <a href="https://www.linkedin.com/in/clementsg" target="_blank" rel="noopener">Clement</a></p>
@@ -94,9 +97,6 @@
   <h2 id="iT"></h2><div class="ip" id="iP"></div><div class="ia" id="iEnglish" lang="en" hidden></div><div class="ia" id="iA"></div><div class="itags" id="iTags"></div>
   <a id="lyricSource" class="link" target="_blank" rel="noopener noreferrer" hidden>Lyrics from LyricPinyin ↗</a>
   <h3>What it's about</h3><div id="about" class="about"></div>
-  <button class="btn ghost" id="aTrans" aria-controls="translation" aria-expanded="false" style="margin-top:14px">Translate lyrics to English</button>
-  <button class="btn ghost" id="bOverlay" aria-controls="stage" aria-pressed="false" hidden>Overlay</button>
-  <div id="translation" hidden></div>
   <div id="verList" hidden></div></section>
 
 <section class="sheet" id="shHow" aria-label="Shortcut setup"><div class="grab"></div><h2>Set up “Listen” (once)</h2>
@@ -151,11 +151,11 @@
 <div class="pop" id="pop"><p>Reading for <b id="popH"></b></p><div class="chips" id="popC"></div></div>
 <div class="toast" id="toast" role="status"></div>
 
-<script src="vendor/pinyin-pro.js?v=1.3.18"></script>
-<script src="vendor/t2s.js?v=1.3.18"></script>
-<script src="vendor/s2t.js?v=1.3.18"></script>
-<script src="vendor/ko-rom.js?v=1.3.18"></script>
-<script src="vendor/catalog.js?v=1.3.18"></script>
-<script src="app.js?v=1.3.18"></script>
+<script src="vendor/pinyin-pro.js?v=1.3.19"></script>
+<script src="vendor/t2s.js?v=1.3.19"></script>
+<script src="vendor/s2t.js?v=1.3.19"></script>
+<script src="vendor/ko-rom.js?v=1.3.19"></script>
+<script src="vendor/catalog.js?v=1.3.19"></script>
+<script src="app.js?v=1.3.19"></script>
 </body>
 </html>
