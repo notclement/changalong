@@ -295,6 +295,15 @@ async function interactions(){
    assert.equal((await findByMeta('山海','Sky Song')).sure,false);
    catalog(73);
    assert.equal((await findByMeta('山海','Sky Song')).sure,true);
+   const soundtrack={...localCredit,trackName:'星河 (电影《日落》主题曲)',artworkUrl100:'https://is1.mzstatic.com/a/100x100bb.jpg'};
+   ctx.test.useApple(async url=>{
+     if(url.includes('/search?'))assert.equal(new URL(url).searchParams.get('term'),'星河 Sky Song');
+     if(url.includes('country=US'))return {results:[]};
+     return {results:[url.includes('/lookup?country=SG')?{...soundtrack,artistName:'Sky Song'}:soundtrack]};
+   });
+   assert.equal((await ctx.realFind('星河 - 电影《日落》主题曲','Sky Song')).art,soundtrack.artworkUrl100);
+   assert.equal(await ctx.realFind('星河 - 电影《日出》主题曲','Sky Song'),null);
+   catalog(73);
    // A previous release may still be open in the tab that ran Listen.
    ctx.history.length=1;
    ctx.close=()=>assert.fail('must keep the new callback open');

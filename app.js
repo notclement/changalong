@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, AMLL, LyricPinyin or StreetVoice, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.24';
+const VERSION = '1.3.25';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -1095,7 +1095,9 @@ async function itunesFind(title, artist) {
 async function appleTrack(title,artist,k) {
   const pick = rs => rs.find(r => sameSong(r,title) && versionTag(r.trackName)===versionTag(title) && edition(r.trackName)===edition(title)
     && (!artist || sameSinger(r,[artist])));
-  const term = (simplified(title) + ' ' + (artist || '')).trim();
+  // Search the short name, then verify the entire soundtrack credit.
+  const short=simplified(title).replace(/\s*[-–—（(]\s*(?:电影|电视剧|影集|剧集|动画|动漫|网剧)《[^》]+》\s*(?:主题曲|片头曲|片尾曲|插曲|推广曲|宣传曲)[）)]?$/u,'');
+  const term = ((short || simplified(title)) + ' ' + (artist || '')).trim();
   const mixedCredit=zhPart(artist) && /[a-z]/i.test(artist);
   const country = zhPart(title) && !mixedCredit ? 'TW' : 'SG';
   let rs = await itSearch(term,country); if (rs == null) return null;
@@ -1104,10 +1106,12 @@ async function appleTrack(title,artist,k) {
   // TW search results with US credits. Never trust a title-only match.
   if (!hit && country==='TW' && needsCredit(title,artist)) {
     const local=rs.filter(r=>zhPart(r.artistName) && r.artistId && Number.isSafeInteger(r.trackId) &&
-      squash(r.trackName)===squash(title) && r.trackTimeMillis>0);
+      sameSong(r,title) && versionTag(r.trackName)===versionTag(title) && edition(r.trackName)===edition(title) && r.trackTimeMillis>0);
     if(local.length) {
-      const us=await jsonp('https://itunes.apple.com/lookup?country=US&id='+local.map(r=>r.trackId).join(','));
-      const matches=local.filter(r=>us?.results?.some(en=>en.trackId===r.trackId && en.artistId===r.artistId &&
+      const ids=local.map(r=>r.trackId).join(',');
+      let international=await jsonp('https://itunes.apple.com/lookup?country=US&id='+ids);
+      if(international?.results?.length===0)international=await jsonp('https://itunes.apple.com/lookup?country=SG&id='+ids);
+      const matches=local.filter(r=>international?.results?.some(en=>en.trackId===r.trackId && en.artistId===r.artistId &&
         squash(en.artistName)===squash(artist) && Math.abs(en.trackTimeMillis-r.trackTimeMillis)<=3000));
       if(matches.some(r=>r.artistId!==matches[0].artistId || Math.abs(r.trackTimeMillis-matches[0].trackTimeMillis)>3000))return null;
       hit=matches[0];
@@ -1125,7 +1129,7 @@ async function appleTrack(title,artist,k) {
       if (zhPart(tw.trackName)) zhTitle=tw.trackName;
     }
   }
-  const v = hit ? { trackId:hit.trackId, artistId:hit.artistId, covers: rs.filter(r=>r.artworkUrl100 && pick([r])).slice(0,6)
+  const v = hit ? { trackId:hit.trackId, artistId:hit.artistId, covers: rs.filter(r=>r.artworkUrl100 && (r===hit || pick([r]))).slice(0,6)
       .map(r=>[r.collectionName||'',r.trackTimeMillis/1000,r.artworkUrl100]),
     art: hit.artworkUrl100 || '', zhArtist, zhTitle,
     album: hit.collectionName || '', uniqueCut: rs.every(r=>!pick([r]) || Math.abs(r.trackTimeMillis-hit.trackTimeMillis)<=3000),
