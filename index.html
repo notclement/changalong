@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.3.22">
+<link rel="stylesheet" href="app.css?v=1.3.23">
 </head>
 <body>
 <div class="app">
@@ -35,7 +35,7 @@
       <div id="results" aria-live="polite"></div>
       <div id="lists"></div>
       <div class="foot-links">
-        <span class="muted">Lyrics: LRCLIB / AMLL / LyricPinyin / StreetVoice · Pinyin: pinyin-pro</span>
+        <span class="muted">Lyrics: LRCLIB / AMLL / LyricPinyin / StreetVoice / KuGou · Pinyin: pinyin-pro</span>
       </div>
     </div>
     <button class="nowbar" id="nowbar" hidden><span class="eq"></span><span id="nowT"></span><span class="muted">Back to lyrics</span></button>
@@ -100,7 +100,7 @@
   <img class="iart" id="iArt" alt="" hidden>
   <h2 id="iT"></h2><div class="ip" id="iP"></div><div class="ia" id="iEnglish" lang="en" hidden></div><div class="ia" id="iA"></div><div class="itags" id="iTags"></div>
   <a id="lyricSource" class="link" target="_blank" rel="noopener noreferrer" hidden>Lyrics from LyricPinyin ↗</a>
-  <h3>What it's about</h3><div id="about" class="about"></div>
+  <h3>What it's about</h3><div id="about" class="about"></div><button id="aboutMore" class="link" aria-controls="about" aria-expanded="false" hidden>Read more</button>
   <div id="verList" hidden></div></section>
 
 <section class="sheet" id="shHow" aria-label="Shortcut setup"><div class="grab"></div><h2>Set up “Listen” (once)</h2>
@@ -137,9 +137,10 @@
     <dt><span class="tag">Live</span> <span class="tag">Remix</span></dt><dd>A different version from the studio one (also Acoustic, Instrumental, Cover). Its timing may not match what the KTV plays.</dd>
     <dt><span class="tag">繁→简</span></dt><dd>The lyrics were in Traditional characters and were converted to Simplified. Turn this off in Settings → Characters.</dd>
     <dt><span class="tag">Cantonese</span></dt><dd>Showing jyutping instead of pinyin, for songs sung in Cantonese. Switch in Settings.</dd>
+    <dt><span class="tag">Japanese · romaji</span></dt><dd>Romaji appears under Japanese words. Names and creative readings can vary.</dd>
     <dt><span class="tag">Korean · romanised</span></dt><dd>Korean song: romanisation under each word, spelled as it's sung.</dd>
     <dt><span class="tag">Thai · romanised</span></dt><dd>Thai lyrics include a pronunciation guide. Names and unfamiliar words may appear only in Thai.</dd>
-    <dt><span class="tag">No pinyin</span></dt><dd>Lyrics appear in their original script, as with <span class="tag">Japanese</span>.</dd>
+    <dt><span class="tag">No pinyin</span></dt><dd>Lyrics appear in their original script.</dd>
   </dl>
   <h3>Colours in duets</h3>
   <dl class="tags">
@@ -156,14 +157,14 @@
 <div class="pop" id="pop"><p>Reading for <b id="popH"></b></p><div class="chips" id="popC"></div></div>
 <div class="toast" id="toast" role="status"></div>
 
-<script src="vendor/pinyin-pro.js?v=1.3.22"></script>
-<script src="vendor/t2s.js?v=1.3.22"></script>
-<script src="vendor/s2t.js?v=1.3.22"></script>
-<script src="vendor/vi.js?v=1.3.22"></script>
-<script src="vendor/ko-artists.js?v=1.3.22"></script>
-<script src="vendor/pop.js?v=1.3.22"></script>
-<script src="vendor/ko-rom.js?v=1.3.22"></script>
-<script src="vendor/catalog.js?v=1.3.22"></script>
-<script src="app.js?v=1.3.22"></script>
+<script src="vendor/pinyin-pro.js?v=1.3.23"></script>
+<script src="vendor/t2s.js?v=1.3.23"></script>
+<script src="vendor/s2t.js?v=1.3.23"></script>
+<script src="vendor/vi.js?v=1.3.23"></script>
+<script src="vendor/ko-artists.js?v=1.3.23"></script>
+<script src="vendor/pop.js?v=1.3.23"></script>
+<script src="vendor/ko-rom.js?v=1.3.23"></script>
+<script src="vendor/catalog.js?v=1.3.23"></script>
+<script src="app.js?v=1.3.23"></script>
 </body>
 </html>

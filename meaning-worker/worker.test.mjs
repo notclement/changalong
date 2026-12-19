@@ -18,6 +18,7 @@ globalThis.fetch = async (url,options) => {
   }
   assert.equal(options.headers.Authorization,'Bearer test-only');
   assert.equal(url,'https://api.deepseek.com/chat/completions');
+  assert.match(JSON.parse(options.body).messages[0].content,/60 to 80 words total/);
   const lyrics=JSON.parse(JSON.parse(options.body).messages[1].content).lyrics;
   assert.ok(lyrics.endsWith('ending') && lyrics.startsWith('start\na') && lyrics.length<6010);
   calls++;

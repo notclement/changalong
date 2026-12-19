@@ -1,14 +1,14 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, AMLL, LyricPinyin or StreetVoice, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.22';
+const VERSION = '1.3.23';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = s => { s = Math.max(0, s | 0); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const isZh = c => /[㐀-鿿豈-﫿\u{20000}-\u{3134f}]/u.test(c);
-const KANA = /[぀-ヿㇰ-ㇿ]/, HANGUL = /[가-힯ᄀ-ᇿ㄰-㆏]/;
+const KANA = /[ぁ-ゖァ-ヺㇰ-ㇿｦ-ﾝ]/, HANGUL = /[가-힯ᄀ-ᇿ㄰-㆏]/;
 const THAI = /[ก-ฮ]/;
 // Language is inferred from lyrics so an English title can still open a Thai song.
 function detectLang(t) {
@@ -18,13 +18,15 @@ function detectLang(t) {
     if (/\p{L}/u.test(ch)) letters++;
   }
   if (thai >= 3 && thai > Math.max(han,kana,hangul)) return 'th';
-  if (kana >= 3 || (kana && kana * 4 >= han)) return 'ja';
+  // A middle dot, long vowel mark or isolated Japanese phrase is not enough.
+  if (kana && kana * 4 >= han && kana > hangul && kana > thai) return 'ja';
+  if (kana && han && !hangul && !thai) return 'other';
   if (hangul && hangul >= han) return 'ko';
   if (han && han >= letters * 0.25) return 'zh';
   if (letters && /[\u0300-\u036fđĐăĂơƠưƯạ-ỹ]/u.test(t) && window.Vietnamese?.detect(t)) return 'vi';
   return letters ? 'other' : 'zh';
 }
-const LANG_TAG = { vi:'Vietnamese', th: 'Thai · romanised', ja: 'Japanese', ko: 'Korean · romanised', other: 'No pinyin' };
+const LANG_TAG = { vi:'Vietnamese', th: 'Thai · romanised', ja: 'Japanese · romaji', ko: 'Korean · romanised', other: 'No pinyin' };
 const log = (...a) => console.log('[changalong v' + VERSION + ']', new Date().toISOString().slice(5, 19).replace('T', ' '), '|', ...a);
 const store = {
   get(k, d) { try { const v = localStorage.getItem('pk.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -92,6 +94,7 @@ function toUnits(text, ct) {
 // Plain-text units for lines with no Chinese (English, Korean, Malay…): one unit per word, punctuation kept.
 // Japanese has no spaces, so it is split per character for a smooth highlight.
 function toWords(text, ct, lang) {
+  if(lang==='ja' && jaReader) return jaReader.pieces(text,ct);
   if (lang==='th' && thaiReader && THAI.test(text)) {
     const compact=thaiReader.compact(text);
     if(ct && compact!==text){
@@ -213,7 +216,7 @@ function makeSearch() {
 const simplified = s => window.toSimplified?.(String(s ?? '')) ?? String(s ?? '');
 const traditional = s => window.toTraditional?.(s) ?? s;
 const squash = s => simplified(s).normalize('NFKC').replace(/[\s·・.,，。'’!?！？-]+/g, '').toLowerCase();
-const aliases = {thelandlordscats:'房东的猫', jaychou:'周杰伦', jjlin:'林俊杰', easonchan:'陈奕迅', jackycheung:'张学友',
+const aliases = {curleyg:'希林娜依·高',sunnan:'孙楠',thelandlordscats:'房东的猫', jaychou:'周杰伦', jjlin:'林俊杰', easonchan:'陈奕迅', jackycheung:'张学友',
   gem:'邓紫棋', mayday:'五月天', alin:'黄丽玲', fayewong:'王菲', andylau:'刘德华', jolintsai:'蔡依林',
   jianqiuxu:'徐剑秋', xujianqiu:'徐剑秋', 'cy蔡承祐':'cy'};
 // Paired Apple US/TW credits, each seen on multiple identical track and artist IDs.
@@ -745,6 +748,95 @@ async function suggestSinger(title,artist,list,query,onStep) {
 }
 
 async function findByMeta(title, artist, onStep, duration, music) {
+  const list=await findCandidates(title,artist,onStep,duration,music);
+  return checkScript(list,title,artist);
+}
+function checkScript(list,title,artist){
+  if(!list.sure || !list.length) return list;
+  const best=list[0], lang=lyricLang(best);
+  const japanese=KANA.test(title) || /\bJapanese (?:ver|edition)|日[语語文]版/i.test(title);
+  const chinese=['Mandarin','Cantonese'].includes(edition(title));
+  const lyrics=(best.syncedLyrics||best.plainLyrics||'').replace(/\[[^\]]*\]|<[^>]*>/g,'');
+  const kana=[...lyrics].filter(ch=>KANA.test(ch)).length;
+  const han=[...lyrics].filter(isZh).length;
+  const conflict=list.some(r=>r!==best && sameSong(r,title) && sameSinger(r,[artist]) &&
+    ((lang==='ja' && lyricLang(r)==='zh') || (lang==='zh' && lyricLang(r)==='ja')));
+  if ((lang==='ja' && (chinese || kana<3 || (han && kana*3<han))) ||
+      (lang==='zh' && (japanese || KANA.test(artist))) ||
+      (lang==='other' && han && kana) || (conflict && !japanese && !chinese)) list.sure=false;
+  return list;
+}
+// Live albums sometimes identify the episode instead of tagging each song.
+const unlive=t=>t.replace(/\s*(?:[(（[]\s*(?:live|現場|现场)(?:版)?\s*[)）\]]|[-–—]\s*live)\s*$/i,'').trim();
+const episode=a=>String(a||'').normalize('NFKC').match(/第\s*[一二三四五六七八九十百零\d]+\s*[期集]|(?:episode|ep\.?)\s*\d+/i)?.[0].replace(/\s/g,'').toLowerCase();
+async function lastResort(list,title,names,seconds,query,onStep){
+  const artist=names.at(-1);
+  if(!artist || list.sure || !MEANING_ORIGIN || query.failed() || edition(title))return list;
+  const version=versionTag(title), live=version==='Live', base=live?unlive(title):title;
+  if(!base || (version && !live) || (live && base===title))return list;
+  const relevant=r=>sameSinger(r,names) && sameSong(r,title) && !edition(r.trackName) &&
+    versionTag(r.trackName+' '+(r.albumName||''))===version &&
+    (r.syncedLyrics || r.plainLyrics);
+  if(list.some(relevant))return list;
+  const local=splitSingers(artist).map(a=>alias(a)||a).join(' & ');
+  if(live){
+    const candidates=list.filter(r=>sameSong(r,base) && sameSinger(r,names) && episode(r.albumName) &&
+      !versionTag(r.trackName) && !edition(r.trackName) && !versionTag(r.albumName) &&
+      (r.syncedLyrics || r.plainLyrics) && r.duration>0);
+    if(candidates.length){
+      const meta=await boundedApple(title,names[0]);
+      query.check();
+      const near=candidates.filter(r=>Math.abs(r.duration-(seconds||meta?.duration))<=3 &&
+        (!episode(meta?.album) || episode(meta.album)===episode(r.albumName)));
+      const eligible=near.filter(r=>!seconds ? meta?.uniqueCut && episode(meta.album)===episode(r.albumName) : true);
+      if(eligible.length===1 && !candidates.some(r=>episode(r.albumName)!==episode(eligible[0].albumName))){
+        const hit=eligible[0], out=[hit,...list.filter(r=>r!==hit)];
+        out.sure=out.matched=true;
+        return out;
+      }
+      // A single full duet on a numbered season and episode is useful as
+      // plain lyrics when the catalogue is down. Never infer a clock this way.
+      if(!seconds && !meta && candidates.length===1){
+        const hit=candidates[0];
+        if(!hit.syncedLyrics && hit.plainLyrics && singerParts(artist).length>1 &&
+           /第[一二三四五六七八九十百零\d]+季/.test(hit.albumName) && hit.duration>=90 &&
+           !list.some(r=>r!==hit && sameSong(r,base) && sameSinger(r,names))){
+          const out=[hit,...list.filter(r=>r!==hit)];
+          out.sure=out.matched=true;
+          return out;
+        }
+      }
+      // Correct performers but ambiguous episode. Keep the manual choice.
+      return list;
+    }
+    if(!seconds){
+      const m=await boundedApple(title,names[0]);
+      query.check();
+      if(m?.uniqueCut)seconds=m.duration;
+    }
+  }
+  onStep?.('Checking KuGou…');
+  const ctl=new AbortController(), signal=activeSearch?.signal, stop=()=>ctl.abort();
+  const timer=setTimeout(stop,6000);
+  signal?.addEventListener('abort',stop);
+  try{
+    const params=new URLSearchParams({title:simplified(base),artist:simplified(local),seconds:String(Math.round((seconds||0)*1000)/1000)});
+    const res=await fetch(MEANING_ORIGIN+'/kugou?'+params,{signal:ctl.signal,credentials:'omit',referrerPolicy:'no-referrer'});
+    const rows=res.ok?await res.json():[];
+    query.check();
+    const good=rows.filter(r=>/^k[1-9]\d{0,14}$/.test(r.id) && r.sourceUrl==='https://www.kugou.com/' &&
+      sameSong(r,base) && sameSinger(r,names) && (!versionTag(r.trackName) || (live && squash(r.trackName)===squash(base))) &&
+      !edition(r.trackName) && r.syncedLyrics && parseLRC(r.syncedLyrics).timed && r.duration>0 &&
+      (!seconds || Math.abs(r.duration-seconds)<=3));
+    if(good.length!==1)return list;
+    const out=[...good,...list];
+    out.matched=true;
+    out.sure=!live || !!seconds;
+    return out;
+  }catch{query.check();return list;}
+  finally{clearTimeout(timer);signal?.removeEventListener('abort',stop);}
+}
+async function findCandidates(title, artist, onStep, duration, music) {
   let linkedSeconds;
   const linked=music && !duration ? shortcutDuration(music,title,artist).then(value=>linkedSeconds=value) : null;
   // One shared wait budget for optional metadata, only on ambiguous cuts.
@@ -866,11 +958,11 @@ async function findByMeta(title, artist, onStep, duration, music) {
   }
   if(!credit)choices=await suggestSinger(title,A,choices,query,onStep);
   const recovered=await recoverTitle(title,A,choices,query,onStep);
-  if (pool.size || recovered.length || recovered.hint) return recovered;
+  if (pool.size || recovered.length || recovered.hint) return lastResort(recovered,title,names,duration || credit?.duration,query,onStep);
   if (query.failed()) throw Error('Lyrics providers unavailable');
   const other = await findVariants(T,A,onStep,query);
   other.sure = false;
-  return other;
+  return lastResort(other,title,names,duration || credit?.duration,query,onStep);
 }
 // Nothing under the exact name: try the Chinese part only, Traditional/Simplified spellings, then search by singer.
 // Only songs whose title matches are opened; anything else comes back as .near (closest results) for the user to pick.
@@ -919,7 +1011,7 @@ addEventListener('resize', refitAll);
 function show(view) {
   $('#browse').hidden = view !== 'browse'; $('#sing').hidden = view !== 'sing';
   $('#nowbar').hidden = !(view === 'browse' && song);
-  if (song) setLine($('#nowT'), esc(simp(song.title) + (song.artist ? ' · ' + simp(song.artist) : '')));
+  if (song) setLine($('#nowT'), esc((song.lang==='ja'?song.title:simp(song.title)) + (song.artist ? ' · ' + (song.lang==='ja'?song.artist:simp(song.artist)) : '')));
   requestAnimationFrame(refitAll);
   if (view === 'sing' && cur >= 0) requestAnimationFrame(() => scrollToLine(cur, true));
 }
@@ -929,13 +1021,15 @@ function displayAlbum(r) {
   return String(r.albumName||'').replace(/^(.+?)\s+\(\1\)$/i,'$1');
 }
 function resultRow(r, extra) {
+  const japanese=lyricLang(r)==='ja';
   const synced = !!r.syncedLyrics;
+  if (!extra && r.sourceUrl && String(r.id).startsWith('k')) extra='KuGou · Synced';
   if (!extra && r.sourceUrl && String(r.id).startsWith('s'))
     extra='StreetVoice · '+(synced?'Synced':prefersManual(r.id)?'Manual':'Estimated');
   if (!extra && r.sourceUrl && r.syncedLyrics) extra=/<\d+:\d+/.test(r.syncedLyrics)?'AMLL · Word synced':'AMLL · Synced';
   if (!extra && edition(r.trackName)) extra=edition(r.trackName)+' · '+(synced?'Synced':'Lyrics only');
   if (r.sourceUrl && !extra) extra = 'LyricPinyin · ' + (prefersManual(r.id) ? 'Manual' : 'Estimated');
-  return '<button class="res" data-id="' + esc(r.id) + '"><span class="art" data-dur="' + esc(r.duration||0) + '" data-album="' + esc(r.albumName||'') + '" data-t="' + esc(r.trackName || '') + '" data-a="' + esc(r.artistName || '') + '">' + esc(simp((r.trackName || '?').trim().charAt(0))) + '</span><span class="rm"><div class="t">' + esc(simp(r.trackName)) + '</div>' + tpRow(r.trackName) + '<div class="a">' + esc(withPy(r.artistName)) + (r.albumName ? ' · ' + esc(displayAlbum(r)) : '') + (r.duration ? ' · ' + fmt(r.duration) : '') + '</div></span><span class="badges"><span class="badge">' + (extra || (synced ? (/<\d+:\d+/.test(r.syncedLyrics) ? 'Word synced' : 'Synced') : 'Lyrics only')) + '</span>' + [versionTag(r.trackName + ' ' + (r.albumName || '')), DUET_RX.test(r.syncedLyrics || r.plainLyrics || '') ? 'Duet' : ''].filter(Boolean).map(t => '<span class="badge">' + t + '</span>').join('') + '</span></button>';
+  return '<button class="res" data-id="' + esc(r.id) + '"><span class="art" data-dur="' + esc(r.duration||0) + '" data-album="' + esc(r.albumName||'') + '" data-t="' + esc(r.trackName || '') + '" data-a="' + esc(r.artistName || '') + '">' + esc(simp((r.trackName || '?').trim().charAt(0))) + '</span><span class="rm"><div class="t">' + esc(japanese?r.trackName:simp(r.trackName)) + '</div>' + (japanese?'':tpRow(r.trackName)) + '<div class="a">' + esc(japanese?r.artistName:withPy(r.artistName)) + (r.albumName ? ' · ' + esc(displayAlbum(r)) : '') + (r.duration ? ' · ' + fmt(r.duration) : '') + '</div></span><span class="badges"><span class="badge">' + (extra || (synced ? (/<\d+:\d+/.test(r.syncedLyrics) ? 'Word synced' : 'Synced') : 'Lyrics only')) + '</span>' + [versionTag(r.trackName + ' ' + (r.albumName || '')), DUET_RX.test(r.syncedLyrics || r.plainLyrics || '') ? 'Duet' : ''].filter(Boolean).map(t => '<span class="badge">' + t + '</span>').join('') + '</span></button>';
 }
 // Collapse identical-looking uploads here. Keep all IDs for Song Info.
 function resultRows(list, limit) {
@@ -968,7 +1062,7 @@ function renderResults(list, q) {
 }
 function renderLists() {
   const hist = store.get('hist', []);
-  const row = s => '<button class="res" data-key="' + esc(s.key) + '"><span class="art" data-dur="' + esc(s.dur||0) + '" data-album="' + esc(s.album||'') + '" data-t="' + esc(s.title || '') + '" data-a="' + esc(s.artist || '') + '">' + esc(simp((s.title || '?').charAt(0))) + '</span><span class="rm"><div class="t">' + esc(simp(s.title)) + '</div>' + tpRow(s.title) + '<div class="a">' + esc(withPy(alias(s.artist) || s.artist || '')) + '</div></span>' + '</button>' +
+  const row = s => '<button class="res" data-key="' + esc(s.key) + '"><span class="art" data-dur="' + esc(s.dur||0) + '" data-album="' + esc(s.album||'') + '" data-t="' + esc(s.title || '') + '" data-a="' + esc(s.artist || '') + '">' + esc(simp((s.title || '?').charAt(0))) + '</span><span class="rm"><div class="t">' + esc(s.lang==='ja'?s.title:simp(s.title)) + '</div>' + (s.lang==='ja'?'':tpRow(s.title)) + '<div class="a">' + esc(s.lang==='ja'?s.artist:withPy(alias(s.artist) || s.artist || '')) + '</div></span>' + '</button>' +
     '<a class="spot" href="https://open.spotify.com/search/' + encodeURIComponent(simp(s.title) + ' ' + (s.artist || '')) + '" target="_blank" rel="noopener" aria-label="Find on Spotify"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg>Spotify</a>';
   $('#lists').innerHTML = (hist.length ? '<div class="sec">Recent</div>' + hist.slice(0, 15).map(s => '<div class="resw">' + row(s) + '</div>').join('') : '');
   loadArts($('#lists'), 15);
@@ -1034,7 +1128,7 @@ async function appleTrack(title,artist,k) {
   const v = hit ? { trackId:hit.trackId, artistId:hit.artistId, covers: rs.filter(r=>r.artworkUrl100 && pick([r])).slice(0,6)
       .map(r=>[r.collectionName||'',r.trackTimeMillis/1000,r.artworkUrl100]),
     art: hit.artworkUrl100 || '', zhArtist, zhTitle,
-    uniqueCut: rs.every(r=>!pick([r]) || Math.abs(r.trackTimeMillis-hit.trackTimeMillis)<=3000),
+    album: hit.collectionName || '', uniqueCut: rs.every(r=>!pick([r]) || Math.abs(r.trackTimeMillis-hit.trackTimeMillis)<=3000),
     duration: Number(hit.trackTimeMillis)/1000 || 0 } : null;
   if (v) store.set(k,v);
   return v;
@@ -1327,6 +1421,8 @@ async function doSearch(q) {
       list = await findVariants(title,artist,message,query);
     }
     if (seq !== searchSeq) return;
+    if(artist && !local.length) list=await lastResort(list,title,names,credit?.duration,query,message);
+    if(seq!==searchSeq)return;
     if (list.hint || list.length || !local.length) renderResults(list,q);
     else $('#results').innerHTML = '';
     if (sugg) $('#results').insertAdjacentHTML('afterbegin',sugg);
@@ -1386,10 +1482,10 @@ const tagHtml = list => list.filter(Boolean).map(t => '<span class="tag' + tagCl
 /* ---------- load a song ---------- */
 function keyOf(r) { return r.sourceUrl ? r.id : 'l' + r.id; }
 function cacheSong(rec) { store.set('song.' + rec.key, rec); }
-function rememberHistory(rec) {
+function rememberHistory(rec, lang) {
   localIdx = null;
   const h = store.get('hist', []).filter(x => x.key !== rec.key);
-  h.unshift({ key: rec.key, title: rec.title, artist: rec.artist, album:rec.album, dur:rec.dur }); store.set('hist', h.slice(0, 40));
+  h.unshift({ lang, key: rec.key, title: rec.title, artist: rec.artist, album:rec.album, dur:rec.dur }); store.set('hist', h.slice(0, 40));
   const keep = new Set(h.slice(0, 40).map(x => x.key));
   try { for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k && k.startsWith('pk.song.') && !keep.has(k.slice(8))) localStorage.removeItem(k); } } catch (e) {}
 }
@@ -1470,7 +1566,14 @@ function calibrate(s,i,time) {
   s.anchor={i,clock:s.lines[i].t-offset()};
 }
 
-let thaiReader=null, openSequence=0;
+let thaiReader=null, jaReader=null, jaPending=null, openSequence=0;
+async function loadJapanese(){
+  let timer;
+  jaPending ??= import('./japanese.js?v='+VERSION).then(m=>m.load(VERSION)).catch(()=>{jaPending=null;return null;});
+  try {
+    return await Promise.race([jaPending,new Promise(done=>{timer=setTimeout(()=>done(null),5000);})]);
+  } finally {clearTimeout(timer);}
+}
 async function loadThai(){
   let timer;
   try {
@@ -1481,11 +1584,19 @@ async function loadThai(){
   } catch { return null; }
   finally { clearTimeout(timer); }
 }
-function openRecord(rec, alts, plainThai=false) {
+function openRecord(rec, alts, plainReading=false) {
   if(pendingRelease && song?.key!==rec.key && switchRelease({rec,alts}))return;
   const opening=++openSequence, seq=searchSeq;
   const lang = detectLang(rec.lrc.replace(/\[[^\]]*\]|<[^>]*>/g, ''));
-  if(lang==='th' && !thaiReader && !plainThai) {
+  if(lang==='ja' && !jaReader && !plainReading) {
+    return loadJapanese().then(reader=>{
+      if(opening!==openSequence || seq!==searchSeq) return;
+      jaReader=reader;
+      openRecord(rec,alts,!reader);
+      if(!reader) toast('Romaji unavailable. Showing original lyrics.');
+    });
+  }
+  if(lang==='th' && !thaiReader && !plainReading) {
     return loadThai().then(reader=>{
       if(opening!==openSequence || seq!==searchSeq) return;
       thaiReader=reader;
@@ -1494,7 +1605,7 @@ function openRecord(rec, alts, plainThai=false) {
     });
   }
   log('open', rec.key, rec.title, rec.artist);
-  cacheSong(rec); rememberHistory(rec);
+  cacheSong(rec); rememberHistory(rec,lang);
   yueOn = lang === 'zh' && store.get('yue.' + rec.key, false);
   if (yueOn && !window.ToJyutping) { return loadJyutping().then(() => openRecord(rec, alts)).catch(() => { toast('Cantonese readings failed to load'); store.set('yue.' + rec.key, false); openRecord(rec, alts); }); }
   const converted = lang === 'zh' ? simp(rec.lrc) : rec.lrc;
@@ -1528,27 +1639,27 @@ function openRecord(rec, alts, plainThai=false) {
   // How fast this song is sung: from lines sung back-to-back, seconds per syllable (30th percentile = the
   // brisk lines). A line's sweep then lasts as long as its syllables need, not until the next line starts,
   // so a quick line followed by a pause no longer crawls.
-  const per = song.lines.map((l, i) => { const nx = song.lines[i + 1], n = l.u.length; return (!l.credit && nx && n >= 4 && nx.t - l.t < 8) ? (nx.t - l.t) / n : null; }).filter(Boolean).sort((a, b) => a - b);
+  const per = song.lines.map((l, i) => { const nx = song.lines[i + 1], n = lang==='ja'?l.u.reduce((a,u)=>a+(u.weight||1),0):l.u.length; return (!l.credit && nx && n >= 4 && nx.t - l.t < 8) ? (nx.t - l.t) / n : null; }).filter(Boolean).sort((a, b) => a - b);
   song.rate = Math.min(0.8, Math.max(0.18, per.length ? per[Math.floor(per.length * 0.3)] : 0.42));
   song.lines.forEach((l, i) => {
     const nx = song.lines[i + 1], gap = nx ? nx.t - l.t : 6;
     // Sung straight into the next line: fill the whole gap (held notes, a long 啊… at the start).
     // Followed by a pause: sweep at the song's pace, then wait.
-    const need = l.u.length * song.rate * 1.15 + 0.3;
+    const need = (lang==='ja'?l.u.reduce((a,u)=>a+(u.weight||1),0):l.u.length) * song.rate * 1.15 + 0.3;
     if (!song.estimated) l.end = l.words ? Math.max(l.t + 0.3, l.u.at(-1).tm[1]) : l.t + Math.max(0.6, gap < need * 1.8 ? gap - 0.15 : Math.min(need, 7));
     // Uneven sweep: interjections (啊, 哦, oh…) and the last syllable are usually held longer.
-    l.w = l.u.map((u, k) => (INTERJ.test(u.h) ? 3 : 1) * (k === l.u.length - 1 ? 1.6 : 1));
+    l.w = l.u.map((u, k) => (u.weight || (INTERJ.test(u.h) ? 3 : 1)) * (k === l.u.length - 1 ? 1.6 : 1));
     l.cum = []; l.W = l.w.reduce((a, w, k) => (l.cum[k] = a, a + w), 0);
   });
   // Lines that start after a pause (intro, instrumental, long breath) get a 3-2-1 dot countdown.
   song.lines.forEach((l, i) => { const p = song.lines[i - 1]; l.lead = song.timed && !song.estimated && !l.credit && (!p || p.credit ? (l.t >= 2.5) : (l.t - p.end >= 3.5)); });
   log('rate', song.rate.toFixed(2), 's/syllable');
   if (song.timed && !song.dur) song.dur = song.lines.at(-1).t + 10;
-  setLine($('#sT'), esc(simp(song.title) || 'Lyrics'));
+  setLine($('#sT'), esc((lang==='ja'?song.title:simp(song.title)) || 'Lyrics'));
   const syncTag = song.estimated ? 'Estimated' : !song.timed ? 'Lyrics only' : song.wordSync ? 'Word synced' : 'Synced';
-  setLine($('#sA'), esc(artistLine(song.artist)));
-  song.provider = song.key.startsWith('s') ? 'StreetVoice' : song.key.startsWith('a') ? 'AMLL' : song.key.startsWith('p') ? 'LyricPinyin' : 'LRCLIB';
-  const tags = [syncTag, song.provider, lang === 'zh' ? (song.yue ? 'Cantonese' : '') : plainThai ? 'Thai' : LANG_TAG[lang], song.duet ? 'Duet' : '', versionTag(song.title + ' ' + (song.album || '')), song.toSimp ? '繁→简' : ''];
+  setLine($('#sA'), esc(lang==='ja'?song.artist:artistLine(song.artist)));
+  song.provider = song.key.startsWith('k') ? 'KuGou' : song.key.startsWith('s') ? 'StreetVoice' : song.key.startsWith('a') ? 'AMLL' : song.key.startsWith('p') ? 'LyricPinyin' : 'LRCLIB';
+  const tags = [syncTag, song.provider, lang === 'zh' ? (song.yue ? 'Cantonese' : '') : plainReading ? (lang==='ja'?'Japanese':'Thai') : LANG_TAG[lang], song.duet ? 'Duet' : '', versionTag(song.title + ' ' + (song.album || '')), song.toSimp ? '繁→简' : ''];
   if (edition(song.title)) tags.push(edition(song.title));
   const other=alternateLanguage(song);
   $('#bLanguage').hidden=!other;
@@ -1581,7 +1692,7 @@ function openRecord(rec, alts, plainThai=false) {
 function renderStage() {
   const tag = l => { if (!l.turn) return ''; const n = song.names && song.names[l.v]; return '<span class="vt">' + esc(VOICES[l.v].tag) + ' ' + esc(n || VOICES[l.v].label) + '</span>'; };
   $('#stage').innerHTML = song.lines.map((l, i) => l.credit ? '<div class="ln credit" data-i="' + i + '">' + esc(l.text) + '</div>' : '<div class="ln' + (l.v ? ' v-' + l.v : '') + '" data-i="' + i + '">' + (l.lead ? '<span class="cd" aria-hidden="true"><i></i><i></i><i></i></span>' : '') + tag(l) + l.u.map((u, j) =>
-    (u.zh || u.ko || u.th || u.vi ? '<span class="u' + (u.fix ? ' fix' : '') + (u.vi ? ' vi' : u.ko ? ' ko' : u.th ? ' th' : '') + '" data-j="' + j + '"><b>' + esc(u.p) + '</b><i>' + esc(u.h) + '</i></span>'
+    (u.zh || u.ja || u.ko || u.th || u.vi ? '<span class="u' + (u.fix ? ' fix' : '') + (u.ja ? ' ja' : u.vi ? ' vi' : u.ko ? ' ko' : u.th ? ' th' : '') + '" data-j="' + j + '"><b>' + esc(u.p) + '</b><i>' + esc(u.h) + '</i></span>'
           : '<span class="u x' + (u.tx ? ' tx' : '') + '" data-j="' + j + '">' + (u.tx ? '' : '<b>\u00a0</b>') + '<i>' + esc(u.h) + '</i></span>')).join('') + '</div>').join('');
   applyPrefs();
 }
@@ -1792,7 +1903,7 @@ const openSettings = () => {
   $('#autoRow').hidden = !song?.canEstimate;
   for (const b of document.querySelectorAll('#segAuto button')) b.setAttribute('aria-pressed',(b.dataset.v==='auto')===!!song?.estimated);
   const thaiMode=song?.lang==='th' && !!thaiReader;
-  const reading=song?.lang==='vi'?'Vietnamese':song?.lang==='ko'?'Korean':thaiMode?'Thai':'';
+  const reading=song?.lang==='ja' && jaReader?'Japanese':song?.lang==='vi'?'Vietnamese':song?.lang==='ko'?'Korean':thaiMode?'Thai':'';
   $('#segMode').hidden=$('#segMode').previousElementSibling.hidden=reading==='Vietnamese' && !prefs.vi;
   $('#segMode [data-v="m-both"]').textContent=reading?reading+' + reading':'汉字 + pinyin';
   $('#segMode [data-v="m-py"]').textContent=reading?'Reading only':'Pinyin only';
@@ -1863,7 +1974,7 @@ $('#bReset').onclick = () => { if (!song) return; store.set(offKey(), 0); $('#of
 // Set only the deployed Worker origin here. Leave empty to disable shared lookups.
 const MEANING_ORIGIN = location.origin === 'https://sing.clement.sg' ? 'https://changalong-meanings.clement-392.workers.dev' : '';
 function providerId(s) {
-  return /^(?:l[1-9]\d{0,11}|p\d{1,20}|s[1-9]\d{0,11}_[a-zA-Z0-9_.-]{1,64}|a\d{13}[a-f0-9]{8})$/.test(s.key) ? s.key.replace(/^l/,'') : '';
+  return /^(?:l[1-9]\d{0,11}|k[1-9]\d{0,14}|p\d{1,20}|s[1-9]\d{0,11}_[a-zA-Z0-9_.-]{1,64}|a\d{13}[a-f0-9]{8})$/.test(s.key) ? s.key.replace(/^l/,'') : '';
 }
 async function sharedMeaning(s) {
   if (!MEANING_ORIGIN || !providerId(s)) return null;
@@ -1882,6 +1993,7 @@ async function sharedMeaning(s) {
 }
 // Reading shown under a title: pinyin for Chinese, romanisation for Thai and Korean.
 function titleReading(t, lang) {
+  if(lang==='ja' && jaReader) return jaReader.title(String(t||''));
   if (lang === 'zh') return pyText(simp(t));
   if (lang === 'th' && thaiReader) return thaiReader.title(String(t||''));
   if (lang==='vi' && prefs.vi) return String(t||'').split(/\s+/).map(w=>window.Vietnamese.read(w)||w).join(' ');
@@ -1904,7 +2016,7 @@ async function localizeOpenSong(s) {
   s.title=meta.zhTitle;
   s.record={...s.record,title:s.title,englishTitle:s.englishTitle};
   cacheSong(s.record);
-  rememberHistory(s.record);
+  rememberHistory(s.record,s.lang);
   localIdx=null;
   setLine($('#sT'),esc(simp(s.title)));
   setLine($('#sP'),esc(titleReading(s.title,s.lang)));
@@ -1939,14 +2051,30 @@ async function aiInitials(q) {
   return out;
 }
 async function loadAbout(s) {
-  const key='meaning1.'+s.key, box=$('#about');
+  const key='meaning1.'+s.key, box=$('#about'), more=$('#aboutMore');
+  more.hidden=true;
+  more.onclick=null;
   let text=store.get(key,'');
   if(!text) {
     box.textContent='Reading the lyrics…';
     text=await sharedMeaning(s);
     if(text)store.set(key,text);
   }
-  if(song===s)box.textContent=text || 'No write-up available for this song right now.';
+  if(song!==s)return;
+  box.textContent=text || 'No write-up available for this song right now.';
+  // Keep previously cached interpretations without a second AI request.
+  if(!text || text.split(/\s+/).length<=85)return;
+  const words=text.split(/\s+/), prefix=words.slice(0,80).join(' ');
+  const end=prefix.match(/^.*[.!?](?=\s|$)/u)?.[0];
+  const excerpt=end && end.split(/\s+/).length>=40 ? end : prefix+'…';
+  function paint(open){
+    box.textContent=open?text:excerpt;
+    more.textContent=open?'Show less':'Read more';
+    more.setAttribute('aria-expanded',String(open));
+    more.hidden=false;
+  }
+  paint(false);
+  more.onclick=()=>paint(more.getAttribute('aria-expanded')!=='true');
 }
 const translating=new Map();
 async function translatedLines(s) {
@@ -2004,7 +2132,7 @@ function applyOverlay(s) {
   });
 }
 function renderInfoTitle(s) {
-  $('#iT').textContent = simp(s.title) || 'Lyrics';
+  $('#iT').textContent = (s.lang==='ja'?s.title:simp(s.title)) || 'Lyrics';
   $('#iP').textContent = titleReading(s.title,s.lang);
   $('#iEnglish').textContent=s.englishTitle || '';
   $('#iEnglish').hidden=!s.englishTitle;
@@ -2012,11 +2140,11 @@ function renderInfoTitle(s) {
 function openSongInfo() {
   if (!song) return;
   renderInfoTitle(song);
-  $('#iA').textContent = artistLine(song.artistZh || song.artist) + (song.artistZh ? ' · ' + song.artist : '');
+  $('#iA').textContent = song.lang==='ja'?song.artist:artistLine(song.artistZh || song.artist) + (song.artistZh ? ' · ' + song.artist : '');
   songCover($('#iArt'),song);
   $('#iTags').innerHTML = tagHtml(song.tags || []);
   const source = $('#lyricSource');
-  const sourceUrl=song.provider==='LRCLIB' ? '' : song.sourceUrl;
+  const sourceUrl=['LRCLIB','KuGou'].includes(song.provider) ? '' : song.sourceUrl;
   source.hidden = !sourceUrl;
   if (sourceUrl) {
     source.href = sourceUrl;

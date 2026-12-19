@@ -265,8 +265,8 @@ html,body,button,a,input,.seg,#stage{touch-action:manipulation}
 .u.th i{font:500 calc(var(--fs)*.78)/1.5 var(--sans)}
 .u.th b{font-size:calc(var(--fs)*.43);line-height:1.35}
 .m-py .u.th b{font-size:calc(var(--fs)*.78)}
-.u.vi i,.u.ko i{font-size:calc(var(--fs)*.8)}
-.u.vi b,.u.ko b{font-size:calc(var(--fs)*.42);white-space:nowrap}
+.u.ja i,.u.vi i,.u.ko i{font-size:calc(var(--fs)*.8)}
+.u.ja b,.u.vi b,.u.ko b{font-size:calc(var(--fs)*.42);white-space:nowrap}
 
 /* album art (iTunes) on result rows and in Song info; the letter tile stays when there's no art */
 .res .art{background-size:cover;background-position:center}
@@ -276,6 +276,9 @@ html,body,button,a,input,.seg,#stage{touch-action:manipulation}
 .line-en{flex:0 0 100%;min-width:0;margin-top:2px;font-size:clamp(12px,1.3vw,14px);font-weight:400;line-height:1.3;color:var(--dim);overflow-wrap:anywhere}
 .ln.now .line-en{color:color-mix(in srgb,var(--dim) 70%,var(--ink))}
 
+.u.ja{min-width:0;max-width:100%}
+.u.ja b{white-space:normal;overflow-wrap:anywhere}
+.m-py .u.ja b{font-size:calc(var(--fs)*.78)}
 .vi-off .u.vi b{display:none}
 .vi-off .u.vi i{display:block}
 

@@ -130,7 +130,7 @@ async function interactions(){
   let fallback=0, amllCalls=0;
   ctx.fetch=async url=>{
     if(url.includes('/amll?')){amllCalls++;return Response.json([])}
-    if(url.includes('/streetvoice?'))return Response.json([]);
+    if(url.includes('/streetvoice?')||url.includes('/kugou?'))return Response.json([]);
     fallback++;return Response.json([backup])
   };
   rows=[];

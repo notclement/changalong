@@ -1,6 +1,6 @@
 // App files: network first (so updates show up straight away), cache as offline fallback.
 // LRCLIB requests are not touched; the app caches lyrics itself.
-const RELEASE = '1.3.22';
+const RELEASE = '1.3.23';
 const CACHE = 'ca-v'+RELEASE;
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'vendor/pinyin-pro.js', 'vendor/t2s.js','vendor/s2t.js','vendor/ko-rom.js','vendor/vi.js','vendor/pop.js','vendor/ko-artists.js', 'vendor/catalog.js', 'vendor/to-jyutping.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => e.waitUntil((async()=>{
@@ -25,6 +25,18 @@ self.addEventListener('message',e=>{
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (u.origin !== location.origin || e.request.method !== 'GET') return;
+  // Only cache the Japanese dictionary and reader after a Japanese song is opened.
+  if(['japanese.js','vendor/kana.js','vendor/ja-ipadic.bin'].some(name=>new URL(name,self.location).pathname===u.pathname)) {
+    e.respondWith((async()=>{
+      const cache=await caches.open(CACHE);
+      const hit=await cache.match(e.request);
+      if(hit)return hit;
+      const res=await fetch(e.request);
+      if(res.ok)try{await cache.put(e.request,res.clone());}catch{}
+      return res;
+    })());
+    return;
+  }
   // A controlled update opens the already installed shell, even if the network drops.
   if(e.request.mode==='navigate' && u.searchParams.get('caUpdate')===RELEASE) {
     e.respondWith(caches.open(CACHE).then(c=>c.match('index.html')).then(hit=>hit || fetch(e.request)));
