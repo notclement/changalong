@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, AMLL, LyricPinyin or StreetVoice, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.23';
+const VERSION = '1.3.24';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -1567,12 +1567,28 @@ function calibrate(s,i,time) {
 }
 
 let thaiReader=null, jaReader=null, jaPending=null, openSequence=0;
-async function loadJapanese(){
-  let timer;
-  jaPending ??= import('./japanese.js?v='+VERSION).then(m=>m.load(VERSION)).catch(()=>{jaPending=null;return null;});
-  try {
-    return await Promise.race([jaPending,new Promise(done=>{timer=setTimeout(()=>done(null),5000);})]);
-  } finally {clearTimeout(timer);}
+function loadJapanese(){
+  return jaPending ??= import('./japanese.js?v='+VERSION).then(m=>m.load(VERSION)).catch(()=>{jaPending=null;return null;});
+}
+function addRomaji(s,reader) {
+  if(song!==s || s.lang!=='ja')return;
+  if(!reader){toast('Romaji unavailable. Showing original lyrics.');return;}
+  jaReader=reader;
+  const ov=store.get(ovKeyFor(s.key),{});
+  s.lines.forEach((l,i)=>{
+    if(l.credit)return;
+    l.u=reader.pieces(l.text,l.jaTiming);
+    l.u.forEach((u,j)=>{const p=ov[i+':'+j];if(p){u.p=p;u.fix=true;}});
+    l.words=l.u.length>0 && l.u.every(u=>u.tm);
+  });
+  s.wordSync=s.lines.some(l=>l.words);
+  s.tags=s.tags.map(t=>t==='Japanese'?LANG_TAG.ja:t);
+  for(const tag of $('#sG').children)if(tag.textContent==='Japanese')tag.textContent=LANG_TAG.ja;
+  setLine($('#sP'),esc(titleReading(s.title,'ja')));
+  // Repaint in place. Keep the running clock, active line, manual timing and overlay.
+  renderStage();
+  applyOverlay(s);
+  go(cur);
 }
 async function loadThai(){
   let timer;
@@ -1589,11 +1605,17 @@ function openRecord(rec, alts, plainReading=false) {
   const opening=++openSequence, seq=searchSeq;
   const lang = detectLang(rec.lrc.replace(/\[[^\]]*\]|<[^>]*>/g, ''));
   if(lang==='ja' && !jaReader && !plainReading) {
-    return loadJapanese().then(reader=>{
+    const pending=loadJapanese();
+    let timer;
+    return Promise.race([pending,new Promise(done=>{timer=setTimeout(()=>done(null),350);})]).then(reader=>{
+      clearTimeout(timer);
       if(opening!==openSequence || seq!==searchSeq) return;
       jaReader=reader;
       openRecord(rec,alts,!reader);
-      if(!reader) toast('Romaji unavailable. Showing original lyrics.');
+      if(!reader){
+        const active=song;
+        return pending.then(r=>{if(active && active.record===rec)addRomaji(active,r);});
+      }
     });
   }
   if(lang==='th' && !thaiReader && !plainReading) {
@@ -1620,7 +1642,7 @@ function openRecord(rec, alts, plainReading=false) {
     const zhLine = lang === 'zh' && [...text].some(isZh);
     const u = credit ? [] : zhLine ? toUnits(text, ct) : toWords(text, ct, lang); u.forEach((x, j) => { const o = ov[i + ':' + j]; if (o) { x.p = o; x.fix = true; } });
     const timedWords = u.length > 0 && u.every(x => x.tm);
-    return { t: l.t, text, u, credit, v: credit ? null : voice, words: timedWords };
+    return { t: l.t, text, u, credit, jaTiming:lang==='ja' ? ct : null, v: credit ? null : voice, words: timedWords };
   });
   song.record = rec;
   song.canEstimate = !!rec.sourceUrl && !parsed.timed && song.lines.length>=2;

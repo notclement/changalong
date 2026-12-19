@@ -9,7 +9,8 @@ const env={APP_ORIGIN:app,MEANINGS:{idFromName:()=>1,get:()=>({fetch:async r=>{s
 const req=params=>new Request('https://example.test/kugou?'+new URLSearchParams(params),{headers:{Origin:app}});
 const text=Array.from({length:18},(_,i)=>'[0'+Math.floor(i/4)+':'+String(i%4*15).padStart(2,'0')+'.00]这是模拟测试'+i).join('\n');
 let lrc=text;
-global.fetch=async url=>{
+global.fetch=async (url,options)=>{
+  assert.equal(options.redirect,'manual');
   requests++;
   assert.equal(new URL(url).hostname,'lyrics.kugou.com');
   return Response.json(url.includes('/search?')?{candidates:entries}:{content:Buffer.from(lrc).toString('base64')});

@@ -269,7 +269,7 @@ async function lyricSearch(url,env,ctx,lrc,amll) {
     }
     return new Response(body,{headers:{...headers,'Content-Type':'application/json',
       'Cache-Control':useful?'private, max-age=300':'no-store','X-Lyrics-Cache':'MISS'}});
-  } catch {return fail(502);}
+  } catch(err) {return fail(502,kg ? {'X-Provider-Status':String(Number(err.status)||err.name)} : {});}
 }
 
 // Return pairs keyed by exact provider text. Repeated choruses reuse a translation.

@@ -3,8 +3,8 @@ const norm=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N
 const artists=s=>s.split(/\s*(?:&|,|，|、|\/|\bfeat\.?|\band\b)\s*/i).map(norm).filter(Boolean).sort().join('|');
 const base='https://lyrics.kugou.com/';
 async function request(path,params,signal){
-  const res=await fetch(base+path+'?'+new URLSearchParams({ver:1,client:'pc',...params}),{redirect:'error',signal});
-  if(!res.ok)throw Error('KuGou unavailable');
+  const res=await fetch(base+path+'?'+new URLSearchParams({ver:1,client:'pc',...params}),{redirect:'manual',signal});
+  if(!res.ok)throw Object.assign(Error('KuGou unavailable'),{status:res.status});
   return res.json();
 }
 export async function lookupKugou(title,artist,seconds=0){
