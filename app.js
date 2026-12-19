@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, AMLL, LyricPinyin or StreetVoice, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.20';
+const VERSION = '1.3.21';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -358,7 +358,13 @@ function popNames(value) {
      !pair.slice(1).some(v=>/^[a-z0-9 .'!-]+$/i.test(v)))return [text];
   return [text,...pair.slice(1).map(v=>v.trim())];
 }
-const sameSong = (r,t) => !!cleanT(t) && squash(cleanT(r.trackName)) === squash(cleanT(t));
+// Normalize separators around an explicit soundtrack credit only. Retain
+// the production, the role of the song and any version outside the credit.
+function titleKey(title) {
+  const key=squash(cleanT(title));
+  return key.replace(/[（(–—]?(电影|电视剧|影集|剧集|动画|动漫|网剧)[《「『【\[]([^》」』】\]]+)[》」』】\]](主题曲|片头曲|片尾曲|插曲|推广曲|宣传曲)[）)]?$/u,'($1《$2》$3)');
+}
+const sameSong = (r,t) => !!cleanT(t) && titleKey(r.trackName)===titleKey(t);
 
 // Only the supplied metadata and verified aliases authorize opening a recording.
 // Guesses from variant searches can be displayed but cannot authorize an open.
@@ -2064,7 +2070,8 @@ async function shortcutDuration(music,title,artist) {
       track={trackName:r.trackName,artistName:r.artistName,seconds:r.trackTimeMillis/1000};
       store.set(key,track);
     }
-    if(squash(track.trackName)===squash(title) && sameSinger(track,[artist]))return track.seconds;
+    if(sameSong(track,title) && versionTag(track.trackName)===versionTag(title) &&
+       edition(track.trackName)===edition(title) && sameSinger(track,[artist]))return track.seconds;
   }catch{ /* Missing catalogue links fall back to the original title and artist. */ }
 }
 async function fromShortcut() {

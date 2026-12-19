@@ -1,6 +1,6 @@
 // App files: network first (so updates show up straight away), cache as offline fallback.
 // LRCLIB requests are not touched; the app caches lyrics itself.
-const RELEASE = '1.3.20';
+const RELEASE = '1.3.21';
 const CACHE = 'ca-v'+RELEASE;
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'vendor/pinyin-pro.js', 'vendor/t2s.js','vendor/s2t.js','vendor/ko-rom.js','vendor/vi.js','vendor/pop.js','vendor/ko-artists.js', 'vendor/catalog.js', 'vendor/to-jyutping.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => e.waitUntil((async()=>{

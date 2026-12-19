@@ -81,6 +81,10 @@ Made by [Clement](https://www.linkedin.com/in/clementsg).
 
 ## Changelog
 
+**1.3.21**
+
+- Match movie and series credits across different punctuation while retaining the production title and song role.
+
 **1.3.20**
 
 - Match K-pop titles and artists in either order, including bilingual credits. Refresh chart suggestions with node scripts/refresh-pop.cjs before release.
