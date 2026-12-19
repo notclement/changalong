@@ -130,6 +130,7 @@ async function interactions(){
   let fallback=0, amllCalls=0;
   ctx.fetch=async url=>{
     if(url.includes('/amll?')){amllCalls++;return Response.json([])}
+    if(url.includes('/streetvoice?'))return Response.json([]);
     fallback++;return Response.json([backup])
   };
   rows=[];
@@ -308,5 +309,25 @@ async function interactions(){
      assert.equal(storage.has('pk.pending'),false);
    }
    console.log('Legacy and mismatched Shortcut tabs passed');
+   rows=[];
+   const sv={id:'s573777_fangdongdemao',artistName:'房东的猫',trackName:'蝴蝶之夏',
+     sourceUrl:'https://streetvoice.com/fangdongdemao/songs/573777/',duration:230,plainLyrics:'甲乙\\n丙丁'};
+   const seen=[];
+   ctx.fetch=async url=>{
+     seen.push(url);
+     return Response.json(url.includes('/streetvoice?')?[sv]:[]);
+   };
+   const summer=await findByMeta(sv.trackName,"The Landlord's Cats");
+   assert.equal(summer.sure,true);
+   assert.equal(summer[0].id,sv.id);
+   assert(seen.at(-1).includes('/streetvoice?'));
+   assert.equal(new URL(seen.at(-1)).searchParams.get('artist'),'房东的猫');
+   assert(!(await findByMeta(sv.trackName,'其他歌手')).sure);
+   assert(!(await findByMeta(sv.trackName+' (Live)',sv.artistName)).sure);
+   seen.length=0;
+   rows=[sample(sv.trackName,sv.artistName,941,230)];
+   assert.equal((await findByMeta(sv.trackName,sv.artistName))[0].id,941);
+   assert(!seen.some(url=>url.includes('/streetvoice?')));
+   console.log('StreetVoice fallback, version guards and provider priority passed');
    console.log('Search interactions passed');
 }

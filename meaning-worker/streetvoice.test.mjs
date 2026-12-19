@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import worker from './worker.mjs';
+import {parseSong,getStreet} from './streetvoice.mjs';
+const path='/example/songs/987/';
+const title='試聽',artist='樂隊';
+const html=(lines)=>'<script type="application/ld+json">'+JSON.stringify({'@type':'MusicRecording',name:title,byArtist:{name:artist},duration:'PT3M50S'})+
+  '</script><meta itemprop="url" content="https://streetvoice.com'+path+'"><h2>歌詞<span>動態歌詞</span></h2><div class="text-read"><p>'+lines+'</p><a>Read more</a></div>';
+const plain=html('甲 &amp; 乙<br>丙<br/>丁');
+const a=parseSong(plain,path);
+assert.equal(a.id,'s987_example');
+assert.equal(a.plainLyrics,'甲 & 乙\n丙\n丁');
+assert.equal(a.duration,230);
+assert.equal(a.syncedLyrics,null);
+assert.equal(parseSong(plain,'/other/songs/987/'),null);
+assert.equal(parseSong(html('[00:01]甲<br>[00:04]乙<br>[00:08]丙'),path).syncedLyrics.split('\n').length,3);
+assert.equal(parseSong(html('[00:01]甲<br>[00:04]乙<br>丙'),path).syncedLyrics,null);
+assert.equal(await getStreet('s987_..'),null);
+let calls=0;
+globalThis.fetch=async url=>{
+  calls++;
+  assert.equal(new URL(url).origin,'https://streetvoice.com');
+  if(url.includes('/search/?'))return new Response('<div class="work-item-info"><h4><a href="'+path+'">'+title+'</a></h4><h5><a href="/example/">'+artist+'</a></h5></div>');
+  assert.equal(new URL(url).pathname,path);
+  return new Response(plain);
+};
+const env={APP_ORIGIN:'https://sing.clement.sg'};
+const find=q=>worker.fetch(new Request('https://test.invalid/streetvoice?'+new URLSearchParams(q),{headers:{Origin:env.APP_ORIGIN}}),env);
+assert.equal((await find({title,artist,url:'test'})).status,400);
+assert.deepEqual(await (await find({title,artist:'Other'})).json(),[]);
+assert.deepEqual(await (await find({title:title+' (Live)',artist})).json(),[]);
+assert.deepEqual(await (await find({title,artist})).json(),[a]);
+assert.equal(calls,4);
+console.log('StreetVoice IDs, exact credits, editions, labels and timing passed');

@@ -31,3 +31,7 @@ Once a day per active object instance, a meaning or search request starts an asy
 ## In-app translation
 
 GET /translation/{id} accepts the same provider IDs as song meanings. It fetches the recording independently, sends unique lyric lines to DeepSeek, and returns pairs of source text and English text. Only complete responses are cached. The same daily cap covers meanings and translations, with separate cache keys for each. Inputs over 180 unique lines or 9,000 characters are declined rather than truncated.
+
+## StreetVoice
+
+The /streetvoice route searches the public song listings by title and checks the credits on up to three candidate recording pages. A source ID combines the numeric song ID and profile slug. The Worker uses this ID to re-read the same public page for meanings and translations. A dynamic lyric badge alone never qualifies a track as synced. No audio or private endpoints are used.

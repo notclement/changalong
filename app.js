@@ -1,7 +1,7 @@
-/* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB or LyricPinyin, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
+/* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, AMLL, LyricPinyin or StreetVoice, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.16';
+const VERSION = '1.3.17';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -455,8 +455,35 @@ async function supplement(pool,title,artist,names,query,onStep) {
   if (matches().some(r=>r.syncedLyrics)) return;
   if (edition(title)==='English' && [...pool.values()].some(r=>sameFamily(r.trackName,title) && r.syncedLyrics && lyricLang(r)==='zh')) return;
   for (const r of await amllLyrics(title,artist,query,onStep)) pool.set(r.id,r);
-  if (matches().length || versionTag(title) || edition(title)) return;
-  for (const r of await backupLyrics(title,artist,query,onStep)) pool.set(r.id,r);
+  if (matches().length) return;
+  if (!versionTag(title) && !edition(title)) {
+    for (const r of await backupLyrics(title,artist,query,onStep)) pool.set(r.id,r);
+  }
+  if(matches().length)return;
+  for(const r of await streetLyrics(title,artist,names,query,onStep))pool.set(r.id,r);
+}
+async function streetLyrics(title,artist,names,query,onStep) {
+  if(!MEANING_ORIGIN || !title || title.length>120)return [];
+  query.check();
+  const params=new URLSearchParams();
+  for(const t of new Set([title,simplified(title),traditional(title)]))params.append('title',t);
+  const local=alias(artist)||artist;
+  if(local)for(const a of new Set([local,simplified(local),traditional(local),artist]))params.append('artist',a);
+  const ctl=new AbortController(), signal=activeSearch?.signal;
+  const abort=()=>ctl.abort(),timer=setTimeout(abort,8000);
+  signal?.addEventListener('abort',abort);
+  onStep?.('Checking StreetVoice…');
+  try {
+    const res=await fetch(MEANING_ORIGIN+'/streetvoice?'+params,{signal:ctl.signal,credentials:'omit',referrerPolicy:'no-referrer'});
+    if(!res.ok)return [];
+    return (await res.json()).filter(r=>{
+      const id=/^s([1-9]\d{0,11})_([a-zA-Z0-9_.-]{1,64})$/.exec(r.id);
+      return id && r.sourceUrl==='https://streetvoice.com/'+id[2]+'/songs/'+id[1]+'/' &&
+        r.plainLyrics && squash(r.trackName)===squash(title) && (!artist || sameSinger(r,names)) &&
+        versionTag(r.trackName)===versionTag(title) && edition(r.trackName)===edition(title);
+    });
+  } catch(err) {log('StreetVoice unavailable',err.name);return [];}
+  finally {clearTimeout(timer);signal?.removeEventListener('abort',abort);query.check();}
 }
 // The Worker returns only plain Hanzi, never executable post markup.
 async function backupLyrics(title,artist,query,onStep) {
@@ -836,6 +863,8 @@ const manualChoices = new Map();
 const prefersManual = key => manualChoices.get(key) ?? store.get('manual.'+key,false);
 function resultRow(r, extra) {
   const synced = !!r.syncedLyrics;
+  if (!extra && r.sourceUrl && String(r.id).startsWith('s'))
+    extra='StreetVoice · '+(synced?'Synced':prefersManual(r.id)?'Manual':'Estimated');
   if (!extra && r.sourceUrl && r.syncedLyrics) extra=/<\d+:\d+/.test(r.syncedLyrics)?'AMLL · Word synced':'AMLL · Synced';
   if (!extra && edition(r.trackName)) extra=edition(r.trackName)+' · '+(synced?'Synced':'Lyrics only');
   if (r.sourceUrl && !extra) extra = 'LyricPinyin · ' + (prefersManual(r.id) ? 'Manual' : 'Estimated');
@@ -1341,7 +1370,7 @@ function openRecord(rec, alts, plainThai=false) {
   setLine($('#sT'), esc(simp(song.title) || 'Lyrics'));
   const syncTag = song.estimated ? 'Estimated' : !song.timed ? 'Lyrics only' : song.wordSync ? 'Word synced' : 'Synced';
   setLine($('#sA'), esc(artistLine(song.artist)));
-  song.provider = song.key.startsWith('a') ? 'AMLL' : song.key.startsWith('p') ? 'LyricPinyin' : 'LRCLIB';
+  song.provider = song.key.startsWith('s') ? 'StreetVoice' : song.key.startsWith('a') ? 'AMLL' : song.key.startsWith('p') ? 'LyricPinyin' : 'LRCLIB';
   const tags = [syncTag, song.provider, lang === 'zh' ? (song.yue ? 'Cantonese' : '') : plainThai ? 'Thai' : LANG_TAG[lang], song.duet ? 'Duet' : '', versionTag(song.title + ' ' + (song.album || '')), song.toSimp ? '繁→简' : ''];
   if (edition(song.title)) tags.push(edition(song.title));
   const other=alternateLanguage(song);
@@ -1354,7 +1383,11 @@ function openRecord(rec, alts, plainThai=false) {
   if (lang==='zh' && !song.englishTitle && canLocalize(song.title,song.artist)) localizeOpenSong(song);
   $('#tEnd').textContent = song.timed ? fmt(song.dur) : '—';
   $('#seek').disabled = !song.timed;
-  renderStage(); cur = -1; lastPrep = -1; ended = false; follow = true;
+  song.english=alignedEnglish(song,store.get('translation.en.'+song.key,null));
+  song.overlay=!!song.english && store.get('overlay.en.'+song.key,false);
+  renderStage();
+  if(song.overlay)applyOverlay(song);
+  cur = -1; lastPrep = -1; ended = false; follow = true;
   // a new song always opens at its first line, clock at 0:00
   $('#toast').classList.remove('show'); $('#stage').scrollTop = 0; $('#tNow').textContent = '0:00'; $('#seek').value = 0; setPaused(false); $('#bBack').classList.remove('show');
   requestAnimationFrame(() => scrollToLine(0, true));
@@ -1628,7 +1661,7 @@ $('#bReset').onclick = () => { if (!song) return; store.set(offKey(), 0); $('#of
 // Set only the deployed Worker origin here. Leave empty to disable shared lookups.
 const MEANING_ORIGIN = location.origin === 'https://sing.clement.sg' ? 'https://changalong-meanings.clement-392.workers.dev' : '';
 function providerId(s) {
-  return /^(?:l[1-9]\d{0,11}|p\d{1,20}|a\d{13}[a-f0-9]{8})$/.test(s.key) ? s.key.replace(/^l/,'') : '';
+  return /^(?:l[1-9]\d{0,11}|p\d{1,20}|s[1-9]\d{0,11}_[a-zA-Z0-9_.-]{1,64}|a\d{13}[a-f0-9]{8})$/.test(s.key) ? s.key.replace(/^l/,'') : '';
 }
 async function sharedMeaning(s) {
   if (!MEANING_ORIGIN || !providerId(s)) return null;
@@ -1736,37 +1769,81 @@ async function translatedLines(s) {
   return translating.get(key);
 }
 let translationView=0;
-function translationPanel(expanded) {
-  translationView++;
-  const button=$('#aTrans'),panel=$('#translation');
-  button.setAttribute('aria-expanded',String(expanded));
-  button.textContent=expanded?'Hide translation':'Translate lyrics to English';
-  panel.hidden=!expanded;
-  panel.textContent=expanded?'Translating with DeepSeek…':'';
+// Use the original provider order, including repeated lines and duet labels.
+function alignedEnglish(s,pairs) {
+  if(!Array.isArray(pairs) || !pairs.length)return null;
+  const translations=new Map(pairs);
+  const lines=parseLRC(s.lrc).lines;
+  if(lines.length!==s.lines.length || !lines.every((l,i)=>s.lines[i].credit || translations.has(l.text)))return null;
+  return lines.map((l,i)=>s.lines[i].credit ? '' : translations.get(l.text));
 }
-$('#aTrans').onclick=async()=>{
-  const s=song,panel=$('#translation');
-  if(!s || !providerId(s) || !MEANING_ORIGIN)return;
-  translationPanel($('#aTrans').getAttribute('aria-expanded')!=='true');
-  if(panel.hidden)return;
-  const view=translationView;
-  const pairs=await translatedLines(s).catch(()=>null);
-  if(song!==s || view!==translationView)return;
-  const translations=new Map(pairs || []);
-  const lines=parseLRC(s.lrc).lines.map(l=>l.text).filter(text=>!CREDIT.test(simplified(text)));
-  if(!lines.length || !lines.every(text=>translations.has(text))) {
-    panel.textContent='Translation unavailable. Your original lyrics are still here.';
-    if(pairs)store.set('translation.en.'+s.key,null);
-    $('#aTrans').textContent='Retry translation';
-    $('#aTrans').setAttribute('aria-expanded','false');
-    panel.hidden=false;
-    return;
-  }
-  panel.innerHTML='<p class="note">English translation by DeepSeek</p>'+lines.map(text=>{
-    const en=translations.get(text);
-    return '<p>'+esc(simp(text))+(en===text?'':'<span lang="en">'+esc(en)+'</span>')+'</p>';
-  }).join('');
+function applyOverlay(s) {
+  const stage=$('#stage');
+  stage.querySelectorAll('.line-en').forEach(el=>el.remove());
+  if(!s.overlay || !s.english)return;
+  s.english.forEach((en,i)=>{
+    if(!en || en===s.lines[i].text)return;
+    const el=document.createElement('span');
+    el.className='line-en';
+    el.lang='en';
+    el.textContent=en;
+    stage.children[i].appendChild(el);
+  });
+}
+function overlayButton(s) {
+  const button=$('#bOverlay');
+  button.hidden=!s.english;
+  button.setAttribute('aria-pressed',String(!!s.overlay));
+  button.textContent=s.overlay?'Hide overlay':'Overlay';
+}
+$('#bOverlay').onclick=()=>{
+  if(!song?.english)return;
+  song.overlay=!song.overlay;
+  store.set('overlay.en.'+song.key,song.overlay);
+  applyOverlay(song);
+  overlayButton(song);
+  if(follow)scrollToLine(Math.max(0,lastPrep>=0?lastPrep:cur),true);
 };
+$('#aTrans').onclick=()=>{
+  if(song && providerId(song) && MEANING_ORIGIN)displayTranslation(song,true);
+};
+async function displayTranslation(s,requested) {
+  const view=++translationView;
+  const button=$('#aTrans'),panel=$('#translation');
+  button.hidden=!MEANING_ORIGIN || !providerId(s) || !!s.english;
+  button.disabled=false;
+  button.textContent='Translate lyrics to English';
+  button.setAttribute('aria-expanded',String(!!s.english));
+  overlayButton(s);
+  panel.hidden=!s.english;
+  panel.textContent='';
+  if(!s.english) {
+    if(!requested && !translating.has('translation.en.'+s.key))return;
+    button.disabled=true;
+    button.textContent='Translating with DeepSeek…';
+    const pairs=await translatedLines(s).catch(()=>null);
+    if(song!==s || view!==translationView)return;
+    s.english=alignedEnglish(s,pairs);
+    button.disabled=false;
+    if(!s.english) {
+      if(pairs)store.set('translation.en.'+s.key,null);
+      button.textContent='Retry translation';
+      panel.hidden=false;
+      panel.textContent='Translation unavailable. Your original lyrics are still here.';
+      return;
+    }
+    if(s.overlay)applyOverlay(s);
+  }
+  button.hidden=true;
+  button.setAttribute('aria-expanded','true');
+  overlayButton(s);
+  panel.hidden=false;
+  panel.innerHTML='<p class="note">English translation by DeepSeek</p>'+s.lines.map((line,i)=>{
+    const en=s.english[i];
+    if(!en)return '';
+    return '<p>'+esc(line.text)+(en===line.text?'':'<span lang="en">'+esc(en)+'</span>')+'</p>';
+  }).join('');
+}
 function renderInfoTitle(s) {
   $('#iT').textContent = simp(s.title) || 'Lyrics';
   $('#iP').textContent = titleReading(s.title,s.lang);
@@ -1788,8 +1865,7 @@ function openSongInfo() {
     source.textContent = 'Lyrics from '+song.provider+' ↗';
   }
   else source.removeAttribute('href');
-  translationPanel(false);
-  $('#aTrans').hidden=!MEANING_ORIGIN || !providerId(song);
+  displayTranslation(song,false);
   const alts = song.alts && song.alts.length > 1 ? song.alts : null;
   $('#verList').innerHTML = alts ? alts.map(r => resultRow(r, keyOf(r) === song.key ? 'Playing' : null)).join('') : '<p class="msg">No other versions found. Use search on the main screen to try a different spelling.</p>';
   open('#shVer'); $('#shVer').scrollTop = 0;

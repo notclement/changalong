@@ -1,3 +1,4 @@
+import {lookupStreet,getStreet} from './streetvoice.mjs';
 import {lookupCredit} from './credits.mjs';
 import {lookupAml, getAml} from './amll.mjs';
 import {lookup, getPost} from './lyricpinyin.mjs';
@@ -16,8 +17,8 @@ export default {
     }
     if (search && !searchInput(url)) return new Response(null,{status:400});
     const lrc = url.pathname === '/lrclib';
-    const lyrics = lrc || amll || url.pathname === '/lyrics';
-    if (request.method !== 'GET' || (!artist && !search && !lyrics && (url.search || !/^\/(?:meaning|translation)\/(?:[1-9]\d{0,11}|p\d{1,20}|a\d{13}[a-f0-9]{8})$/.test(url.pathname))))
+    const lyrics = url.pathname==='/streetvoice' || lrc || amll || url.pathname === '/lyrics';
+    if (request.method !== 'GET' || (!artist && !search && !lyrics && (url.search || !/^\/(?:meaning|translation)\/(?:[1-9]\d{0,11}|p\d{1,20}|s[1-9]\d{0,11}_[a-zA-Z0-9_.-]{1,64}|a\d{13}[a-f0-9]{8})$/.test(url.pathname))))
       return new Response(null, {status:404});
     if (request.headers.get('Origin') !== env.APP_ORIGIN) return new Response(null,{status:403});
     if (lyrics) {
@@ -156,7 +157,7 @@ export class Meanings {
     if (!slots.length) throw new Unavailable(429,'Daily limit');
     if (input) return this.save(id,await suggest(input,key));
     const trackId=id.replace(/^translation:en:/,'');
-    const track = trackId.startsWith('a') ? await getAml(trackId) : trackId.startsWith('p') ? await getPost(trackId) : await getJson('https://lrclib.net/api/get/'+trackId);
+    const track = trackId.startsWith('s') ? await getStreet(trackId) : trackId.startsWith('a') ? await getAml(trackId) : trackId.startsWith('p') ? await getPost(trackId) : await getJson('https://lrclib.net/api/get/'+trackId);
     if (!track || String(track.id)!==trackId || track.instrumental) return null;
     if(trackId!==id)return this.save(id,await translate(track,key));
     const lyrics = lyricText(track);
@@ -212,7 +213,10 @@ async function checkCredit(key) {
 async function lyricSearch(url,env,ctx,lrc,amll) {
   const params=url.searchParams, headers={'Access-Control-Allow-Origin':env.APP_ORIGIN};
   const fail=(status,extra={})=>new Response(null,{status,headers:{...headers,...extra,'Cache-Control':'no-store'}});
-  const valid=lrc ? (params.has('q') ? params.size===1 :
+  const street=url.pathname==='/streetvoice';
+  const valid=street ? params.has('title') && params.getAll('title').length<=3 &&
+    params.getAll('artist').length<=4 && params.size===params.getAll('title').length+params.getAll('artist').length :
+    lrc ? (params.has('q') ? params.size===1 :
     params.has('track_name') && params.size===1+Number(params.has('artist_name'))) :
     params.has('title') && params.getAll('title').length<=(amll ? 6 : 1) &&
       params.size===params.getAll('title').length+Number(params.has('artist'));
@@ -225,7 +229,9 @@ async function lyricSearch(url,env,ctx,lrc,amll) {
     'Cache-Control':'private, max-age=300','X-Lyrics-Cache':'HIT'}});
   try {
     let list;
-    if(lrc) {
+    if(street) {
+      list=await lookupStreet(params.getAll('title'),params.getAll('artist'));
+    } else if(lrc) {
       const r=await fetch('https://lrclib.net/api/search?'+params,{
         headers:{'User-Agent':'ChangAlong/1.3.14 (https://sing.clement.sg)'},
         redirect:'manual',signal:AbortSignal.timeout(6500)});
