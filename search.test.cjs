@@ -167,7 +167,7 @@ async function interactions(){
   assert.equal(ctx.test.alternateLanguage({title:cn.trackName,artist:cn.artistName,dur:cn.duration,lang:'zh',key:'l102',alts:list}),null);
   assert.equal(ctx.test.lyricLang(eng),'other');
   assert.equal((await findByMeta('Cloud','Guest'))[0].id,102);
-  assert.equal(ctx.test.alternateLanguage({title:eng.trackName,artist:eng.artistName,dur:202,lang:'other',key:'l101',alts:list}).id,102);
+  assert.equal(ctx.test.alternateLanguage({title:eng.trackName,artist:eng.artistName,dur:202,lang:'other',key:'l101',alts:list}),null); // Different artist and no matching timestamps.
   for(const other of [{...cn,duration:240},{...cn,trackName:'Cloud'},{...cn,albumName:'Live'}]){
     rows=[eng,other];
     assert.equal((await findCloud())[0].id,101);
