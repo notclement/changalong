@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, AMLL, LyricPinyin or StreetVoice, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.39';
+const VERSION = '1.3.40';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -2939,6 +2939,91 @@ for (const id of ['#bListen', '#bListen2']) $(id).addEventListener('click', () =
   listenId=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
   store.set('shortcutRequest',{version:VERSION,id:listenId,at:Date.now()});
 });
+// A title-only fallback is a suggestion for the recording picker. It must
+// never change the automatic match or strip a guest from an artist check.
+const pickerTitle=t=>simplified(t).normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
+function studioTitle(t){
+  const title=pickerTitle(t);
+  if(!title || regionalEdition(title) ||
+     /\b(?:mv|music video|lofi|slowed|sped up|edit|instrumental)\b/i.test(title))return '';
+  return title.replace(/\s*(?:\((?:feat(?:uring)?|ft)\.?\s+[^()]+\)|\[(?:feat(?:uring)?|ft)\.?\s+[^\[\]]+\])$/i,'').trim();
+}
+function studioChoice(rows,tracks,title,artist){
+  const base=studioTitle(title);
+  if(!base || !artist || !tracks?.length)return;
+  const studio=r=>!regionalEdition(r.collectionName||r.albumName||'') &&
+    !/\b(?:mv|music video|lofi|edit)\b/i.test(r.collectionName||r.albumName||'');
+  const anchor=tracks.filter(t=>pickerTitle(t.trackName)===pickerTitle(title) && sameSinger(t,[artist]) && studio(t));
+  const releases=tracks.filter(t=>pickerTitle(t.trackName)===base && studio(t));
+  if(!anchor.length || !releases.length || [...anchor,...releases].some(t=>
+     !t.artistId || !t.artistName || !(t.trackTimeMillis>0) || !Number.isFinite(Date.parse(t.releaseDate))))return;
+  const ref=anchor[0], day=ref.releaseDate.slice(0,10);
+  const close=t=>Math.abs(t.trackTimeMillis-ref.trackTimeMillis)<=1000;
+  if(!anchor.every(t=>t.artistId===ref.artistId && close(t) && t.releaseDate.startsWith(day)))return;
+  // Require the same release day and length. Later covers and unrelated
+  // earlier hits with a common title must not establish an original singer.
+  const others=releases.filter(t=>t.artistId!==ref.artistId && !sameSinger(t,[artist]));
+  if(others.some(t=>t.releaseDate.slice(0,10)<day))return;
+  const peers=others.filter(t=>t.releaseDate.startsWith(day));
+  if(!peers.length || !peers.every(t=>t.artistId===peers[0].artistId && close(t)))return;
+  // Avoid symmetric guesses between two singles with identical dates.
+  const albums=group=>new Set(group.map(t=>albumKeyForCredit(t.collectionName)).filter(Boolean));
+  const releasesByPeer=albums(peers);
+  const charted=[...(window.KTV_CATALOG||[]),...popCharts].some(([name,singer])=>
+    pickerTitle(name)===base && sameSinger(peers[0],[singer]));
+  if(!charted && !(releasesByPeer.size>albums(anchor).size && releasesByPeer.size>=2 &&
+     releasesByPeer.has(squash(base))))return;
+  const candidates=rows.filter(r=>pickerTitle(r.trackName)===base && !r.regionalHint &&
+    !r.instrumental && (r.syncedLyrics || r.plainLyrics) && studio(r) &&
+    peers.some(t=>sameSinger(r,[t.artistName]) && Math.abs(r.duration-t.trackTimeMillis/1000)<=1));
+  const languages=new Set(candidates.map(lyricLang));
+  if(languages.size!==1 || (KANA.test(base) && !languages.has('ja')) ||
+     (HANGUL.test(base) && !languages.has('ko')) || (THAI.test(base) && !languages.has('th')))return;
+  return candidates.find(r=>r.syncedLyrics) || candidates[0];
+}
+async function prioritizeStudio(list,title,artist){
+  if(!artist || list.sure || list.matched || list.hint)return;
+  const base=studioTitle(title);
+  const credits=singerParts(artist);
+  const hasArtist=rows=>rows.some(r=>studioTitle(r.trackName)===base &&
+    (sameSinger(r,[artist]) || singerParts(r.artistName||'').some(a=>credits.includes(a))));
+  if(!base || hasArtist(list) || hasArtist(list.near||[]))return;
+  const haveTitle=list.some(r=>pickerTitle(r.trackName)===base);
+  if(!haveTitle && base===pickerTitle(title))return;
+  // Search the bare title only for the manual picker, never the auto-open path.
+  const extra=haveTitle ? [] : api('/search?track_name='+encodeURIComponent(base))
+    .then(rows=>rank(rows).filter(r=>pickerTitle(r.trackName)===base)).catch(()=>[]);
+  const country=KANA.test(base)?'JP':zhPart(base)?'TW':HANGUL.test(base)?'KR':THAI.test(base)?'TH':'SG';
+  const key='studio1.'+JSON.stringify([country,base]);
+  async function catalog(){
+    const saved=store.get(key,null);
+    if(saved && Date.now()-saved.at<7*86400000)return saved.tracks;
+    const data=await itSearch(base,country);
+    if(!data?.length)return [];
+    const tracks=data.filter(t=>studioTitle(t.trackName)===base).map(
+      ({artistId,artistName,trackName,collectionName,releaseDate,trackTimeMillis})=>
+        ({artistId,artistName,trackName,collectionName,releaseDate,trackTimeMillis}));
+    if(tracks.length){
+      const keys=[key,...store.get('studioKeys',[]).filter(k=>k!==key)];
+      for(const old of keys.slice(24))try{localStorage.removeItem('pk.'+old);}catch{}
+      store.set('studioKeys',keys.slice(0,24));
+      store.set(key,{at:Date.now(),tracks});
+    }
+    return tracks;
+  }
+  let timer;
+  const result=await Promise.race([Promise.all([catalog(),extra]),
+    new Promise(done=>{timer=setTimeout(()=>done(null),650)})]).finally(()=>clearTimeout(timer));
+  if(!result)return;
+  const [tracks,additional]=result;
+  if(hasArtist(additional))return;
+  const best=studioChoice([...list,...additional],tracks,title,artist);
+  if(!best)return;
+  if(additional.length)list.push(...additional);
+  list.splice(list.indexOf(best),1);
+  list.unshift(best);
+  return best.artistName;
+}
 async function loadShortcutSong(title, artist, q, music) {
   if (q) { $('#q').value=q; syncClear(); return doSearch(q); }
   const seq = cancelSearch();
@@ -2948,11 +3033,13 @@ async function loadShortcutSong(title, artist, q, music) {
     const step = m => { if (seq === searchSeq) $('#results').innerHTML = '<p class="msg">'+esc(m)+'</p>'; };
     const list = await findByMeta(title, artist, step, undefined, music);
     if (seq !== searchSeq) return;
+    const suggestion=await prioritizeStudio(list,title,artist).catch(()=>null);
+    if(seq!==searchSeq)return;
     if (!list.length) { renderResults(list, title || q); return true; }
     renderResults(list, title || q);
     if (!list.sure) {
       const missingLive=versionTag(title)==='Live' && !list.some(r=>sameSong(r,title) && versionTag(r.trackName+' '+(r.albumName||''))==='Live');
-      const note=missingLive ? 'No matching live recording found. Other versions may have different timing.' : 'Select the correct recording for “'+esc(title)+'”.';
+      const note=suggestion ? 'Same title, different artist. Is it '+esc(suggestion)+'?' : missingLive ? 'No matching live recording found. Other versions may have different timing.' : 'Select the correct recording for “'+esc(title)+'”.';
       $('#results').insertAdjacentHTML('afterbegin','<p class="msg">'+note+'</p>');
       return true;
     }
