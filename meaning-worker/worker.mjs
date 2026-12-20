@@ -1,3 +1,4 @@
+import {appMetrics} from './metrics.mjs';
 import {initVisitors,tally,visitorRequest} from './visitors.mjs';
 import {initUsage,meter,report} from './usage.mjs';
 import {lookupKugou} from './kugou.mjs';
@@ -12,10 +13,11 @@ export default {
     const url = new URL(request.url);
     if(url.pathname==='/activity' && !url.search)
       return visitorRequest(request,env);
-    if(url.pathname==='/usage' || url.pathname==='/visitor-report'){
+    if(url.pathname==='/usage' || url.pathname==='/visitor-report' || url.pathname==='/api/v1/metrics'){
       if(request.method!=='GET' || url.search || !env.USAGE_TOKEN ||
          request.headers.get('Authorization')!=='Bearer '+env.USAGE_TOKEN)
         return new Response(null,{status:404});
+      if(url.pathname==='/api/v1/metrics')return appMetrics(env);
       const name=url.pathname==='/usage'?'global':'visitors';
       return env.MEANINGS.get(env.MEANINGS.idFromName(name)).fetch(new Request('https://private'+url.pathname));
     }
@@ -154,6 +156,8 @@ export class Meanings {
       const data=this.ctx.storage.transactionSync(()=>tally(this.sql,digest,url.pathname==='/visitor-report'));
       return Response.json(data,{headers:{'Cache-Control':'no-store'}});
     }
+    // Dashboard polling needs app usage only, without an account balance request.
+    if(url.pathname==='/usage-summary')return Response.json(report(this.sql));
     if(url.pathname==='/usage'){
       let balances=[],status='unknown';
       try{
