@@ -12,28 +12,29 @@ const env={APP_ORIGIN:'https://sing.clement.sg',USAGE_TOKEN:'test-only'};
 const storage={sql,transactionSync:fn=>fn()};
 let service=new Meanings({storage},env);
 env.MEANINGS={idFromName:k=>k,get:k=>{assert.equal(k,'visitors');return service;}};
-const query=(body,origin=env.APP_ORIGIN,path='/visitors',token='')=>worker.fetch(new Request('https://test.invalid'+path,{
+const query=(body,origin=env.APP_ORIGIN,path='/activity',token='')=>worker.fetch(new Request('https://test.invalid'+path,{
   headers:{Origin:origin,Authorization:'Bearer '+token,...(body?{'Content-Length':String(body.length)}:{})},
   method:body?'POST':'GET',body}),env);
 const report=async()=> (await query(undefined,'','/visitor-report',env.USAGE_TOKEN)).json();
 assert.equal((await query(undefined,'','/visitor-report')).status,404);
 assert.equal((await query('invalid')).status,400);
 assert.equal((await query(undefined,'https://example.org')).status,403);
-assert.deepEqual(await (await query()).json(),{total:0});
-const preview=async()=> (await query(undefined,env.APP_ORIGIN,'/visitors?preview=1')).json();
-const initial=await preview();
+for(const path of ['/visitors','/visitors?preview=1','/activity?organic=1','/activity?preview=1']){
+  assert.equal((await query(undefined,env.APP_ORIGIN,path)).status,404);
+}
+const initial=await (await query()).json();
 assert.deepEqual(Object.keys(initial),['total']);
 assert.ok(initial.total>=1 && initial.total<=3);
 const id=crypto.randomUUID();
 await Promise.all(Array.from({length:32},()=>query(id)));
 service=new Meanings({storage},env);
 await query(id);
-await query(crypto.randomUUID());
+const posted=await (await query(crypto.randomUUID())).json();
 const stats=await report();
 assert.equal(stats.organic,2);
 assert.equal(stats.opens,34);
-assert.equal((await preview()).total,stats.total);
-assert.equal((await (await query()).json()).total,2);
+assert.deepEqual(posted,{total:stats.total});
+assert.deepEqual(await (await query()).json(),posted);
 assert.equal((await report()).opens,34);
 assert.equal(stats.total,initial.total+2);
 assert.equal(stats.daily[0].active,2);

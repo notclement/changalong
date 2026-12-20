@@ -8,7 +8,7 @@ export function initVisitors(sql){
   sql.exec('CREATE TABLE IF NOT EXISTS visitor_days30 (day TEXT PRIMARY KEY, rolling INTEGER NOT NULL, seeds INTEGER CHECK(seeds BETWEEN 1 AND 3), organic INTEGER DEFAULT 0, active INTEGER DEFAULT 0, opens INTEGER DEFAULT 0)');
 }
 
-export function tally(sql,digest,privateReport=false,now=Date.now(),preview=false){
+export function tally(sql,digest,privateReport=false,now=Date.now()){
   const day=singaporeDay(now);
   const start=new Date(Date.parse(day)-29*DAY).toISOString().slice(0,10);
   const last=sql.exec('SELECT max(day) AS day FROM visitor_days30').toArray()[0].day;
@@ -30,7 +30,7 @@ export function tally(sql,digest,privateReport=false,now=Date.now(),preview=fals
   }
   const totals=sql.exec('SELECT (SELECT rolling FROM visitor_days30 WHERE day=?) organic,sum(seeds) seeds,sum(opens) opens FROM visitor_days30 WHERE day BETWEEN ? AND ?',day,start,day).toArray()[0];
   const total=totals.organic+totals.seeds;
-  if(!privateReport)return {total:preview ? total : totals.organic};
+  if(!privateReport)return {total};
   return {start,day,timeZone:'Asia/Singapore',total,...totals,
     daily:sql.exec('SELECT day,organic AS new_browsers,seeds,active,opens,rolling AS organic_30d,sum(seeds) OVER (ORDER BY day ROWS BETWEEN 29 PRECEDING AND CURRENT ROW) AS seeds_30d FROM visitor_days30 ORDER BY day DESC').toArray()};
 }
@@ -47,6 +47,6 @@ export async function visitorRequest(request,env){
     if(!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id))return new Response(null,{status:400});
     body=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(id));
   }else if(request.method!=='GET')return new Response(null,{status:405});
-  const res=await service.fetch(new Request('https://private/visitors'+new URL(request.url).search,{method:request.method,body}));
+  const res=await service.fetch(new Request('https://private/visitors',{method:request.method,body}));
   return new Response(res.body,{headers,status:res.status});
 }

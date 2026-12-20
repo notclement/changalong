@@ -10,7 +10,7 @@ import {lookup, getPost} from './lyricpinyin.mjs';
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if(url.pathname==='/visitors' && (!url.search || (request.method==='GET' && url.search==='?preview=1')))
+    if(url.pathname==='/activity' && !url.search)
       return visitorRequest(request,env);
     if(url.pathname==='/usage' || url.pathname==='/visitor-report'){
       if(request.method!=='GET' || url.search || !env.USAGE_TOKEN ||
@@ -151,7 +151,7 @@ export class Meanings {
     if(url.pathname==='/visitors' || url.pathname==='/visitor-report'){
       if(!this.visitorsReady){initVisitors(this.sql);this.visitorsReady=true;}
       const digest=request.method==='POST'?await request.arrayBuffer():null;
-      const data=this.ctx.storage.transactionSync(()=>tally(this.sql,digest,url.pathname==='/visitor-report',Date.now(),url.search==='?preview=1'));
+      const data=this.ctx.storage.transactionSync(()=>tally(this.sql,digest,url.pathname==='/visitor-report'));
       return Response.json(data,{headers:{'Cache-Control':'no-store'}});
     }
     if(url.pathname==='/usage'){
