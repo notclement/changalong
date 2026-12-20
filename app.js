@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, AMLL, LyricPinyin or StreetVoice, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.37';
+const VERSION = '1.3.38';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -487,7 +487,8 @@ function entryChoices(s){
     if(mix){
       if(!sameRemix(mix,r.trackName) || !(sameSinger(r,[s.artist]) ||
         remixCredit(mix,s.artist,r.artistName) || remixCredit(mix,r.artistName,s.artist)))continue;
-    }else if(name(r.artistName)!==name(s.artist) || name(r.trackName)!==name(s.title))continue;
+    }else if(name(r.trackName)!==name(s.title) ||
+      (name(r.artistName)!==name(s.artist) && !sameSinger(r,[s.artist])))continue;
     entries.set(keyOf(r),r);
   }
   if(!entries.size)return [];
@@ -531,7 +532,11 @@ function showEdition(s,r){
   if(song!==s)return;
   const a=sungCode(s.lang,s.title,s.lrc), b=r && rowCode(r);
   const enabled=verifiedEdition(s,r);
-  $('#toggleLanguage').hidden=!enabled && !entryChoices(s).length;
+  const toggle=$('#toggleLanguage');
+  toggle.hidden=!enabled && !entryChoices(s).length;
+  toggle.setAttribute('data-picker',enabled?'languages':'entries');
+  toggle.title=enabled?'Languages and lyric versions':'Lyric versions';
+  toggle.setAttribute('aria-label',toggle.title);
   if(!$('#languageRow').hidden && s.pickerOpen)renderEntries(s);
   else setLanguageSlider(false);
   for(const control of [$('#bLanguage'),$('#infoLanguage')]){

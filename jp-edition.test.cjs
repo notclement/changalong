@@ -110,6 +110,15 @@ async function run({record,apple,hit,started=false,prefer=true}={}){
  const manual={...native,alts:[alt,alt,{...alt,id:111,syncedLyrics:null,plainLyrics:'Words'},
    {...alt,id:112,artistName:'A cover'}, {...alt,id:113,trackName:'月光'}, {...alt,id:114,instrumental:true}]};
  assert.deepEqual(Array.from(c.entries(manual),r=>r.id),[1,88,111]);
+ c.english=null;
+ c.display(manual);
+ assert.equal(el('#toggleLanguage').title,'Lyric versions');
+ assert.equal(el('#toggleLanguage').hidden,false);
+ const duo={...manual,artist:'Sky & Moon',alts:[{...alt,artistName:'Sky; Moon'},{...alt,id:119,artistName:'Sky'}]};
+ assert.deepEqual(Array.from(c.entries(duo),r=>r.id),[1,88]);
+ c.english=english;
+ c.display(native);
+ assert.equal(el('#toggleLanguage').title,'Languages and lyric versions');
  vm.runInContext(fs.readFileSync('vendor/vi.js','utf8'),c);
  for(const [lang,label,phrase] of [['ja','Japanese','月がきれい'],['ko','Korean','사랑하는 나의 하늘'],
    ['th','Thai','รักเธอมากที่สุด'],['vi','Vietnamese','Tình yêu của em và anh trong những ngày mưa']]){

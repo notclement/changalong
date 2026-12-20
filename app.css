@@ -295,7 +295,8 @@ html,body,button,a,input,.seg,#stage{touch-action:manipulation}
 @media(min-width:540px){.shead{grid-template-columns:90px minmax(0,1fr) 44px 44px}}
 
 .shead .song{display:flex;align-items:center;justify-content:center;gap:8px}
-#bSong{display:flex;align-items:center;gap:5px;margin:0 auto;max-width:100%;padding:0;position:relative;touch-action:manipulation}
+/* Balance the 16px info icon and its 5px gap. */
+#bSong{display:flex;align-items:center;gap:5px;margin:0 auto;max-width:100%;padding:0 0 0 21px;position:relative;touch-action:manipulation}
 #bSong::after{content:"";position:absolute;inset:50% 0 auto;transform:translateY(-50%);height:44px}
 #bSong svg{flex:none;width:16px;height:16px;color:var(--dim)}
 #bSong:active svg{color:var(--hl)}
@@ -311,6 +312,7 @@ html,body,button,a,input,.seg,#stage{touch-action:manipulation}
 .song-nav{display:flex;align-items:center}
 #toggleLanguage{color:var(--hl);flex:none;touch-action:manipulation}
 #toggleLanguage svg{width:19px;height:19px}
+#toggleLanguage[data-picker=languages] .entry-icon,#toggleLanguage:not([data-picker=languages]) .language-icon{display:none}
 #toggleLanguage[aria-expanded=true]{background:var(--sf2)}
 @media(max-width:539px){
   #sing:not(.expanded) .song-nav{flex-direction:column}
