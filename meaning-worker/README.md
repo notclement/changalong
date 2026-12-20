@@ -35,3 +35,11 @@ GET /translation/{id} accepts the same provider IDs as song meanings. It fetches
 ## StreetVoice
 
 The /streetvoice route searches the public song listings by title and checks the credits on up to three candidate recording pages. A source ID combines the numeric song ID and profile slug. The Worker uses this ID to re-read the same public page for meanings and translations. A dynamic lyric badge alone never qualifies a track as synced. No audio or private endpoints are used.
+
+## Private DeepSeek usage
+
+Run `powershell.exe -NoProfile -File .\usage.ps1` in this directory under the Windows account that configured the Worker. Add `-Json` for machine-readable results. The script reads the dedicated USAGE_TOKEN from a Windows-encrypted credential in %LOCALAPPDATA%\ChangAlong\usage.xml. Keep this credential outside the repository. A replacement must be set both there and as the Worker secret USAGE_TOKEN. Never use the DeepSeek key for reporting.
+
+The report contains all-time and current-month totals since installation, feature totals and the most recent 31 UTC dates. The live balance is account-wide. Only calls from this Worker count toward the estimate. Cache hits and coalesced work do not trigger extra completion calls. In-flight requests, failures and replies without usable token counts appear as unpriced. No titles, lyrics or prompts are added to the usage table.
+
+Prices in usage.mjs are estimates in USD using DeepSeek Flash rates at the start of each request. Review https://api-docs.deepseek.com/quick_start/pricing/ after model or price changes. Weekday peak estimates may be high on Chinese public holidays. Account currency, discounts and provider billing can differ. Historical estimates are stored at the rates used when each call was made.
