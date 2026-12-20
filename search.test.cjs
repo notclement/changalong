@@ -116,7 +116,7 @@ async function interactions(){
   console.log('Shazam Shortcut title and artist passed');
   const meaning = 'The narrator remembers childhood and longs to see a lost love again.';
   ctx.fetch = async (url,options) => {
-    assert.equal(url,'https://changalong-meanings.clement-392.workers.dev/meaning-v2/7920568');
+    assert.equal(url,'https://changalong-meanings.clement-392.workers.dev/meaning-v3/7920568');
     assert.equal(options.credentials,'omit');
     return Response.json({meaning});
   };

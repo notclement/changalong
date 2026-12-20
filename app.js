@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, AMLL, LyricPinyin or StreetVoice, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.26';
+const VERSION = '1.3.27';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -2082,11 +2082,12 @@ async function sharedMeaning(s) {
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
     const id = providerId(s);
-    const response = await fetch(MEANING_ORIGIN+'/meaning-v2/'+id, {
+    const response = await fetch(MEANING_ORIGIN+'/meaning-v3/'+id, {
       signal:controller.signal, credentials:'omit', referrerPolicy:'no-referrer'
     });
     if (!response.ok) return null;
-    const {meaning} = await response.json();
+    const {meaning,englishTitle} = await response.json();
+    if(typeof englishTitle==='string' && englishTitle.length<=160)s.translatedTitle=englishTitle.trim();
     return typeof meaning === 'string' && meaning.length >= 40 && meaning.length <= 1500 ? meaning : null;
   } catch { return null; }
   finally { clearTimeout(timeout); }
@@ -2151,16 +2152,19 @@ async function aiInitials(q) {
   return out;
 }
 async function loadAbout(s) {
-  const key='meaning2.'+s.key, box=$('#about'), more=$('#aboutMore');
+  const key='meaning3.'+s.key, box=$('#about'), more=$('#aboutMore');
   more.hidden=true;
   more.onclick=null;
-  let text=store.get(key,'');
+  const cached=store.get(key,null);
+  let text=cached?.meaning;
+  if(text)s.translatedTitle=cached.englishTitle;
   if(!text) {
     box.textContent='Reading the lyrics…';
     text=await sharedMeaning(s);
-    if(text)store.set(key,text);
+    if(text)store.set(key,{meaning:text,englishTitle:s.translatedTitle});
   }
   if(song!==s)return;
+  renderInfoTitle(s);
   box.textContent=text || 'No write-up available for this song right now.';
   // Keep previously cached interpretations without a second AI request.
   if(!text || text.split(/\s+/).length<=85)return;
@@ -2234,8 +2238,12 @@ function applyOverlay(s) {
 function renderInfoTitle(s) {
   $('#iT').textContent = (s.lang==='ja'?s.title:simp(s.title)) || 'Lyrics';
   $('#iP').textContent = titleReading(s.title,s.lang);
-  $('#iEnglish').textContent=s.englishTitle || '';
-  $('#iEnglish').hidden=!s.englishTitle;
+  const reading=titleReading(s.title,s.lang);
+  const alias=s.englishTitle && squash(s.englishTitle)!==squash(reading) ? s.englishTitle : '';
+  const english=alias || s.translatedTitle;
+  const show=prefs.translations && english && squash(english)!==squash(s.title) && squash(english)!==squash(reading);
+  $('#iEnglish').textContent=show ? (alias ? english : 'Translated title · '+english) : '';
+  $('#iEnglish').hidden=!show;
 }
 function openSongInfo() {
   if (!song) return;
