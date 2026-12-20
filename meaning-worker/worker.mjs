@@ -1,3 +1,4 @@
+import {initVisitors,tally,visitorRequest} from './visitors.mjs';
 import {initUsage,meter,report} from './usage.mjs';
 import {lookupKugou} from './kugou.mjs';
 import {lookupStreet,getStreet} from './streetvoice.mjs';
@@ -9,11 +10,14 @@ import {lookup, getPost} from './lyricpinyin.mjs';
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if(url.pathname==='/usage'){
+    if(url.pathname==='/visitors' && (!url.search || (request.method==='GET' && url.search==='?preview=1')))
+      return visitorRequest(request,env);
+    if(url.pathname==='/usage' || url.pathname==='/visitor-report'){
       if(request.method!=='GET' || url.search || !env.USAGE_TOKEN ||
          request.headers.get('Authorization')!=='Bearer '+env.USAGE_TOKEN)
         return new Response(null,{status:404});
-      return env.MEANINGS.get(env.MEANINGS.idFromName('global')).fetch(new Request('https://private/usage'));
+      const name=url.pathname==='/usage'?'global':'visitors';
+      return env.MEANINGS.get(env.MEANINGS.idFromName(name)).fetch(new Request('https://private'+url.pathname));
     }
     const amll = url.pathname === '/amll';
     const search = url.pathname === '/search';
@@ -144,6 +148,12 @@ export class Meanings {
 
   async fetch(request) {
     const url=new URL(request.url);
+    if(url.pathname==='/visitors' || url.pathname==='/visitor-report'){
+      if(!this.visitorsReady){initVisitors(this.sql);this.visitorsReady=true;}
+      const digest=request.method==='POST'?await request.arrayBuffer():null;
+      const data=this.ctx.storage.transactionSync(()=>tally(this.sql,digest,url.pathname==='/visitor-report',Date.now(),url.search==='?preview=1'));
+      return Response.json(data,{headers:{'Cache-Control':'no-store'}});
+    }
     if(url.pathname==='/usage'){
       let balances=[],status='unknown';
       try{

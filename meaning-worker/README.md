@@ -43,3 +43,13 @@ Run `powershell.exe -NoProfile -File .\usage.ps1` in this directory under the Wi
 The report contains all-time and current-month totals since installation, feature totals and the most recent 31 UTC dates. The live balance is account-wide. Only calls from this Worker count toward the estimate. Cache hits and coalesced work do not trigger extra completion calls. In-flight requests, failures and replies without usable token counts appear as unpriced. No titles, lyrics or prompts are added to the usage table.
 
 Prices in usage.mjs are estimates in USD using DeepSeek Flash rates at the start of each request. Review https://api-docs.deepseek.com/quick_start/pricing/ after model or price changes. Weekday peak estimates may be high on Chinese public holidays. Account currency, discounts and provider billing can differ. Historical estimates are stored at the rates used when each call was made.
+
+## Rolling 30-day visitors
+
+The footer counts distinct browser IDs during the current Singapore date and the 29 prior dates. Each page load sends a random browser ID once after startup. The Worker hashes it before storage and keeps first and last visit dates and an open count. Clearing storage, using multiple browsers, blocked storage or bots can affect accuracy. Test mode and read-only requests do not register visits. There is no visitor data from before launch.
+
+Use /?visitorMode=test to include daily seeds in the preview, or /?visitorMode=live to reset this browser. The preview uses the same footer and never writes simulated visitors to the organic totals. One random integer from 1 through 3 is saved per Singapore date starting at first use. Quiet dates are filled on the next request. Preview access is for testing, not authentication.
+
+Run `powershell.exe -NoProfile -File .isitors.ps1` from this directory using the same Windows profile as usage.ps1. Add -OrganicOnly to omit seeds or -Json for the dashboard data. GET /visitor-report uses the existing operator bearer credential. Never embed that credential in a public page.
+
+The report shows organic, seeds, total (preview), opens and daily history. Each daily row contains first-time browsers (new_browsers), distinct visitors on that day (active), organic opens, daily seeds and rolling organic_30d and seeds_30d values. For a historical rolling count, use the row for the end date. Summing active across days double-counts returning visitors.

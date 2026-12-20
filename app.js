@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, AMLL, LyricPinyin or StreetVoice, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.40';
+const VERSION = '1.3.41';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -3114,11 +3114,49 @@ function watchReleases() {
   }).catch(e=>log('sw failed',e.name));
 }
 
+// One random first-party ID per browser. When storage is blocked, only read
+// the total. Never send the page URL, Shortcut parameters or song details.
+async function refreshVisitors(preview){
+  if(!MEANING_ORIGIN)return;
+  function browserId(){
+    let id=store.get('visitor.v1',null);
+    if(!id){
+      id=crypto.randomUUID();
+      store.set('visitor.v1',id);
+    }
+    return store.get('visitor.v1',null)===id?id:null;
+  }
+  let id;
+  try{
+    if(!preview && !navigator.webdriver)id=navigator.locks ? await navigator.locks.request('changalong-visitor',browserId) : browserId();
+  }catch{}
+  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),5000);
+  try{
+    const res=await fetch(MEANING_ORIGIN+(preview?'/visitors?preview=1':'/visitors'),{method:id?'POST':'GET',body:id||undefined,
+      signal:ctl.signal,credentials:'omit',referrerPolicy:'no-referrer'});
+    if(!res.ok)return;
+    const {total}=await res.json();
+    if(!Number.isSafeInteger(total) || total<0)return;
+    $('#visitorLabel').textContent=total===1?'unique visitor':'unique visitors';
+    $('#visitorCount').textContent=total.toLocaleString('en-SG');
+    $('#visitors').hidden=false;
+  }finally{clearTimeout(timer);}
+}
+
 /* ---------- boot ---------- */
+const visitorMode=new URLSearchParams(location.search).get('visitorMode');
+const previewVisitors=visitorMode==='test' || (visitorMode!=='live' && store.get('previewVisitors',false));
+if(visitorMode==='test'||visitorMode==='live'){
+  store.set('previewVisitors',previewVisitors);
+  const clean=new URL(location.href);
+  clean.searchParams.delete('visitorMode');
+  history.replaceState(null,'',clean);
+}
 $('.stage-wrap').addEventListener('scroll', e => { e.currentTarget.scrollTop = 0; });
 applyPrefs(); renderLists(); show('browse'); requestAnimationFrame(tick);
 if(!resumeRelease())fromShortcut();
 if (!PP()) toast('Pinyin engine failed to load');
 if ('serviceWorker' in navigator && location.protocol === 'https:') watchReleases();
+setTimeout(()=>refreshVisitors(previewVisitors).catch(()=>{}),1000);
 log('ready');
 }
