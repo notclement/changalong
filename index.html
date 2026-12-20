@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.3.34">
+<link rel="stylesheet" href="app.css?v=1.3.35">
 </head>
 <body>
 <div class="app">
@@ -46,7 +46,7 @@
     <header class="shead">
       <div class="song-nav">
         <button class="ib" id="bHome" aria-label="Back to search"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
-        <button class="ib" id="toggleLanguage" aria-label="Switch lyrics language" aria-controls="languageRow" aria-expanded="false" title="Switch lyrics language" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c-5 4.5-5 13.5 0 18 5-4.5 5-13.5 0-18Z"/></svg></button>
+        <button class="ib" id="toggleLanguage" aria-label="Lyrics versions" aria-controls="languageRow" aria-expanded="false" title="Lyrics versions" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c-5 4.5-5 13.5 0 18 5-4.5 5-13.5 0-18Z"/></svg></button>
       </div>
       <div class="song">
         <img id="sArt" alt="" width="40" height="40" hidden>
@@ -61,7 +61,9 @@
       </div>
       <button class="ib" id="bFull" aria-label="Full screen" title="Full screen" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/><path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/></svg></button>
       <button class="ib" id="bSet2" aria-label="Display settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
-      <div id="languageRow" hidden><div class="language-slider" id="bLanguage" hidden></div><button id="hideLanguage" aria-label="Hide language slider" title="Hide language slider">×</button></div>
+      <div id="languageRow" hidden><div class="language-slider" id="bLanguage" hidden></div><button id="hideLanguage" aria-label="Close versions" title="Close versions">×</button>
+        <div id="entryChoices" role="group" aria-label="Same title and artist" hidden></div>
+      </div>
       <div class="prog"><span id="tNow">0:00</span><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Song position"><span id="tEnd">0:00</span></div>
     </header>
     <main class="stage-wrap">
@@ -170,14 +172,14 @@
 <div class="pop" id="pop"><p>Reading for <b id="popH"></b></p><div class="chips" id="popC"></div></div>
 <div class="toast" id="toast" role="status"></div>
 
-<script src="vendor/pinyin-pro.js?v=1.3.34"></script>
-<script src="vendor/t2s.js?v=1.3.34"></script>
-<script src="vendor/s2t.js?v=1.3.34"></script>
-<script src="vendor/vi.js?v=1.3.34"></script>
-<script src="vendor/ko-artists.js?v=1.3.34"></script>
-<script src="vendor/pop.js?v=1.3.34"></script>
-<script src="vendor/ko-rom.js?v=1.3.34"></script>
-<script src="vendor/catalog.js?v=1.3.34"></script>
-<script src="app.js?v=1.3.34"></script>
+<script src="vendor/pinyin-pro.js?v=1.3.35"></script>
+<script src="vendor/t2s.js?v=1.3.35"></script>
+<script src="vendor/s2t.js?v=1.3.35"></script>
+<script src="vendor/vi.js?v=1.3.35"></script>
+<script src="vendor/ko-artists.js?v=1.3.35"></script>
+<script src="vendor/pop.js?v=1.3.35"></script>
+<script src="vendor/ko-rom.js?v=1.3.35"></script>
+<script src="vendor/catalog.js?v=1.3.35"></script>
+<script src="app.js?v=1.3.35"></script>
 </body>
 </html>

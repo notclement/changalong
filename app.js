@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, AMLL, LyricPinyin or StreetVoice, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.34';
+const VERSION = '1.3.35';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -342,17 +342,40 @@ function preferChinese(list,title,names) {
   return list;
 }
 function timingFit(a,b){
-  if(Math.min(a.length,b.length)<16 || Math.abs(a.at(-1)-b.at(-1))>5)return 0;
+  if(a.length>b.length)return timingFit(b,a);
+  if(a.length<16)return 0;
+  const sameEnding=Math.abs(a.at(-1)-b.at(-1))<=5;
   let best=0;
-  for(let offset=-12;offset<=12;offset++){
+  for(let offset=-20;offset<=20;offset++){
+    const normal=sameEnding && Math.abs(offset)<=12, tolerance=normal ? .48 : .38;
     let i=0,j=0,hits=0,parts=[0,0,0];
     while(i<a.length && j<b.length){
       const delta=a[i]-b[j]+offset/10;
-      if(delta<-.48)i++;
-      else if(delta>.48)j++;
+      if(delta< -tolerance)i++;
+      else if(delta>tolerance)j++;
       else {hits++;parts[Math.floor(i*3/a.length)]++;i++;j++;}
     }
-    if(Math.min(...parts)>=3)best=Math.max(best,2*hits/(a.length+b.length));
+    const fit=2*hits/(a.length+b.length), spread=Math.min(...parts);
+    if(normal && spread>=3)best=Math.max(best,fit);
+    // Split lines and extra outro captions can disagree. Require strong evidence
+    // throughout the song before accepting a different endpoint or intro offset.
+    if(spread>=6 && hits>=28 && hits/a.length>=.75 && fit>=.68)
+      best=Math.max(best,(fit+hits/a.length)/2);
+  }
+  // Some translations split one line into two. Require many near-identical
+  // starts across all thirds, not just a common tempo or a matching intro.
+  if(best<.72 && a.length>=28 && b.length<=a.length*1.6 &&
+     new Set(a.slice(1).map((t,i)=>Math.round((t-a[i])*10))).size>=8){
+    for(let offset=-5;offset<=5;offset++){
+      let j=0,hits=0,parts=[0,0,0];
+      for(let i=0;i<a.length;i++){
+        const t=a[i]+offset/10;
+        while(j<b.length && b[j]<t-.2)j++;
+        if(j<b.length && b[j]<=t+.2){hits++;parts[Math.floor(i*3/a.length)]++;j++;}
+      }
+      if(hits>=26 && hits>=a.length*.67 && hits>=b.length*.5 && Math.min(...parts)>=6)
+        return .72;
+    }
   }
   return best;
 }
@@ -376,49 +399,56 @@ async function catalogueEdition(s,meta,code,current){
     for(const old of keys.slice(8))try{localStorage.removeItem('pk.'+old);}catch{}
     store.set('edCatalogKeys',keys.slice(0,8));store.set(key,catalog);
   }
-  const nearby=catalog.rows.filter(([, ,dur])=>Math.abs(dur-s.dur)<=3);
+  const nearby=catalog.rows.filter(([title,artist,dur,id])=>id!==meta.trackId &&
+    Math.abs(dur-s.dur)<=3 && squash(artist)===squash(s.artist));
+  const native=['ja','ko','th','vi'].includes(code);
   const possible=new Map();
-  for(const [title,artist,dur,id] of nearby){
-    if(id===meta.trackId || sameSong({trackName:title},s.title))continue;
-    const marked=edition(title);
-    if(code==='en' ? marked==='English' : marked!=='English')continue;
-    const delta=Math.abs(dur-meta.duration);
-    if(!possible.has(title)||possible.get(title).delta>delta)possible.set(title,{title,artist,dur,delta});
+  for(const [title,artist,dur] of nearby){
+    const marked=edition(title), same=editionStem(title)===editionStem(s.title);
+    if(code==='en' ? marked==='English' :
+       marked!=='English' && !(native && !marked && /[a-z]/i.test(title)))continue;
+    if(same && title===s.title)continue;
+    const delta=Math.min(Math.abs(dur-meta.duration),Math.abs(dur-s.dur));
+    const cut={title,artist,dur,delta,same};
+    if(!possible.has(title)||possible.get(title).delta>delta)possible.set(title,cut);
   }
-  // A localized storefront can name the original in English without a version tag.
-  // Join on recording IDs, keeping reissues until after the storefront lookup.
-  const unmarkedEnglish=code!=='en' && nearby.some(([title])=>/[a-z]/i.test(title) &&
-    !edition(title) && !sameSong({trackName:title},s.title));
-  if(country!=='SG' && (possible.size>4 || unmarkedEnglish)){
-    const originals=nearby.filter(([title,,,id])=>Number.isSafeInteger(id) && !edition(title) &&
-      (code==='en' ? possible.has(title) : sameSong({trackName:title},s.title)));
+  let cuts=[...possible.values()].sort((a,b)=>Number(b.same)-Number(a.same)||a.delta-b.delta);
+  // A regional storefront may name the original in English. Check the same
+  // recording ID before narrowing a crowded artist catalogue.
+  if(cuts.length>4 && country!=='SG'){
+    const originals=catalog.rows.filter(([title,,dur,id])=>Number.isSafeInteger(id) &&
+      Math.abs(dur-s.dur)<=3 && !edition(title) && (code==='en'?possible.has(title):sameSong({trackName:title},s.title)));
     const ids=[...new Set(originals.map(r=>r[3]))];
     if(ids.length && ids.length<=30){
       const intl=await jsonp('https://itunes.apple.com/lookup?country=SG&id='+ids.join(','));
       if(!current())return;
-      const linked=new Map();
-      for(const [native,,seconds,id] of originals){
+      const linked=new Set();
+      for(const [name,,seconds,id] of originals){
         const local=intl?.results?.find(r=>r.trackId===id && r.artistId===meta.artistId &&
           r.trackName && Math.abs(r.trackTimeMillis/1000-seconds)<=1 && !versionTag(r.trackName+' '+(r.collectionName||'')));
-        if(!local || sameSong(local,native))continue;
-        for(const [title,artist,dur,otherId] of nearby){
-          if(otherId===id || edition(title) || !sameSong(local,title))continue;
-          if(code==='en'){
-            if(sameSong(local,s.title))linked.set(native,possible.get(native));
-          }else if(!sameSong(local,s.title)){
-            linked.set(title,{title,artist,dur,delta:Math.abs(dur-meta.duration)});
-          }
+        if(!local || sameSong(local,name))continue;
+        if(code==='en'){
+          if(sameSong(local,s.title))linked.add(name);
+        }else{
+          for(const cut of cuts)if(sameSong(local,cut.title))linked.add(cut.title);
         }
       }
-      if(possible.size>4){
-        if(linked.size!==1)return null;
-        possible.clear();
-      }
-      for(const [name,cut] of linked)possible.set(name,cut);
+      if(linked.size>1)return null;
+      if(linked.size===1)cuts=cuts.filter(c=>linked.has(c.title));
     }
   }
-  const cuts=[...possible.values()].sort((a,b)=>a.delta-b.delta);
-  if(cuts.length>4)return null;
+  if(cuts.length>4){
+    // Keep the request budget bounded. Prefer the relevant script and the
+    // closest releases, never resolve a tie by catalogue order.
+    const script={JP:/[ぁ-んァ-ン一-鿿]/u,KR:/[가-힣]/u,TH:/[ก-ฮ]/u,VN:/[đĐăĂơƠưƯạ-ỹ]/u}[country];
+    const pool=cuts.filter(c=>c.same || (code==='en'?script?.test(c.title):edition(c.title)==='English'));
+    if(code==='en' && pool.length)cuts=pool;
+    if(cuts.length>4){
+      const boundary=cuts[4].delta;
+      cuts=cuts.slice(0,4).filter(c=>c.same || c.delta<boundary);
+      if(!cuts.length)return null;
+    }
+  }
   const matches=[];
   for(const cut of cuts){
     if(!current())return;
@@ -440,17 +470,66 @@ async function catalogueEdition(s,meta,code,current){
 const editionNames={romaji:'Romaji',en:'English',ja:'日本語',zh:'中文',yue:'粤语',ko:'한국어',vi:'Tiếng Việt',th:'ไทย'};
 function sungCode(lang,title,lrc){
   if(lang==='zh')return edition(title)==='Cantonese'?'yue':'zh';
+  if(lang==='ja' && ((lrc||'').match(/[ぁ-んァ-ン]/gu)||[]).length<12)return '';
   if(lang!=='other')return lang;
-  if((lrc?.toLowerCase().match(/\b(wa|wo|kimi|watashi|boku|koto|nani|kore|itsu|ni|shita|sore|kono|kara|dake)\b/g)||[]).length>=12)return 'romaji';
-  return edition(title)==='English'||new Set((lrc||'').toLowerCase().match(/\b(i|my|me|love|the|you|your|was|with|and|to|we|of|this|in|that|it|for|on|are)\b/g)).size>=3?'en':'';
+  if((lrc?.toLowerCase().match(/\b(wa|wo|kimi|watashi|boku|koto|nani|kore|itsu|ni|shita|sore|kono|kara|dake|ga|mo|te|na)\b/g)||[]).length>=12)return 'romaji';
+  return new Set((lrc||'').toLowerCase().match(/\b(i|my|me|love|the|you|your|was|with|and|to|we|of|this|in|that|it|for|on|are|from|when|will|but|all|our|have|they)\b/g)).size>=5?'en':'';
 }
 function rowCode(r){return sungCode(lyricLang(r),r.trackName,r.syncedLyrics||r.plainLyrics);}
+// Same-title uploads are manual choices only. Never infer a language pair from them.
+function entryChoices(s){
+  const entries=new Map();
+  if(!s.artist || !s.title || !s.alts?.length)return [];
+  const name=t=>String(t||'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
+  for(const r of s.alts){
+    if(!r || r.instrumental || !(r.syncedLyrics||r.plainLyrics) || keyOf(r)===s.key ||
+       name(r.artistName)!==name(s.artist) || name(r.trackName)!==name(s.title))continue;
+    entries.set(keyOf(r),r);
+  }
+  if(!entries.size)return [];
+  return [asTrack(s),...[...entries.values()].sort((a,b)=>Number(!!b.syncedLyrics)-Number(!!a.syncedLyrics))];
+}
+// Keep recent manual choices locally without duplicating lyric payloads per song ID.
+function restoreEntries(s){
+  const key='entries.'+JSON.stringify([s.artist,s.title]);
+  if(!s.alts?.length){
+    const saved=store.get(key,null);
+    if(saved && Date.now()-saved.at<7*86400000 && saved.rows?.some(r=>keyOf(r)===s.key))s.alts=saved.rows;
+    return;
+  }
+  const rows=entryChoices(s);
+  if(!rows.length)return;
+  const data={at:Date.now(),rows:rows.map(r=>({
+    id:r.id,trackName:r.trackName,artistName:r.artistName,albumName:r.albumName,
+    duration:r.duration,englishTitle:r.englishTitle,sourceUrl:r.sourceUrl,
+    [r.syncedLyrics?'syncedLyrics':'plainLyrics']:r.syncedLyrics||r.plainLyrics
+  }))};
+  if(JSON.stringify(data).length>100000)return;
+  const keys=[key,...store.get('entryKeys',[]).filter(k=>k!==key)];
+  for(const old of keys.slice(4))try{localStorage.removeItem('pk.'+old);}catch{}
+  store.set('entryKeys',keys.slice(0,4));store.set(key,data);
+}
+function providerName(key){
+  return ({k:'KuGou',s:'StreetVoice',a:'AMLL',p:'LyricPinyin'})[key[0]]||'LRCLIB';
+}
+function renderEntries(s){
+  const box=$('#entryChoices');
+  const rows=entryChoices(s);
+  box.hidden=!rows.length;
+  box.innerHTML=rows.map((r,i)=>{
+    const key=keyOf(r), label=r.syncedLyrics?(/<\d+:\d+/.test(r.syncedLyrics)?'Word synced':'Synced'):'Lyrics only';
+    const details=['#'+(i+1),providerName(key),editionNames[rowCode(r)],r.duration?fmt(r.duration):'',versionTag(r.albumName)].filter(Boolean);
+    return '<button data-entry="'+esc(key)+'" aria-current="'+(i===0)+'"><span class="entry-name">'+esc(r.albumName||r.trackName)+
+      '<small>'+esc(details.join(' · '))+'</small></span><span class="badge">'+label+'</span></button>';
+  }).join('');
+}
 function showEdition(s,r){
   if(song!==s)return;
   const a=sungCode(s.lang,s.title,s.lrc), b=r && rowCode(r);
   const enabled=verifiedEdition(s,r);
-  $('#toggleLanguage').hidden=!enabled;
-  setLanguageSlider(false);
+  $('#toggleLanguage').hidden=!enabled && !entryChoices(s).length;
+  if(!$('#languageRow').hidden && s.pickerOpen)renderEntries(s);
+  else setLanguageSlider(false);
   for(const control of [$('#bLanguage'),$('#infoLanguage')]){
     control.hidden=!enabled;
     if(!enabled)continue;
@@ -497,9 +576,10 @@ function asTrack(s){
 }
 // Every entry point, including Recent, must verify the recording before offering a switch.
 function verifiedEdition(s,r){
-  if(!r || keyOf(r)===s.key || !s.timed || s.estimated || !s.dur || !s.artist || !r.artistName ||
+  if(!r || !s.lrc || keyOf(r)===s.key || !s.timed || s.estimated || !s.dur || !s.artist || !r.artistName ||
      squash(s.artist)!==squash(r.artistName) || versionTag(s.title+' '+(s.album||'')))return false;
   const a=sungCode(s.lang,s.title,s.lrc), b=rowCode(r);
+  if(edition(s.title)==='English' && a!=='en')return false;
   return !!a && !!b && a!==b && a!=='romaji' && b!=='romaji' &&
     validEdition(r,b,s.dur) && timingFit(vocalTimes(s.lrc),vocalTimes(r.syncedLyrics))>=.72;
 }
@@ -518,10 +598,13 @@ function pairTracks(s,r){
 }
 function validEdition(r,code,duration){
   if(!r?.syncedLyrics || r.instrumental || rowCode(r)!==code || !r.duration ||
+     (edition(r.trackName)==='English' && code!=='en') ||
      Math.abs(r.duration-duration)>3 || versionTag(r.trackName+' '+(r.albumName||'')))return false;
   const lines=parseLRC(r.syncedLyrics).lines.filter(l=>l.t!=null && !CREDIT.test(l.text));
   return lines.length>=8 && lines.at(-1).t-lines[0].t>=duration*.4 && lines.at(-1).t<=duration+2;
 }
+const editionBase=t=>cleanT(t).replace(/\s*[(（\-–—]\s*(?:Japanese|Korean|Thai|Vietnamese|日本語|日语|韩语|韓国語|한국어|ภาษาไทย|Tiếng Việt)\s*(?:ver(?:sion)?\.?|版)?[）)\-–—]?\s*$/i,'').trim();
+const editionStem=t=>squash(editionBase(t));
 async function findEdition(s){
   const code=sungCode(s.lang,s.title,s.lrc);
   const current=()=>song===s && !s.languageOption;
@@ -530,11 +613,9 @@ async function findEdition(s){
   if(cached?.verified && verifiedEdition(s,cached.other) && cached.artist===s.artist && cached.title===s.title && Date.now()-cached.stamp<30*86400000){
     showEdition(s,cached.other);return;
   }
-  const stem=t=>cleanT(t).replace(/\s*[(（-]\s*(?:Japanese|Korean|Thai|Vietnamese|日本語|日语|韩语)\s*(?:ver(?:sion)?\.?|版)?[）)]?$/i,'').trim();
-  const base=stem(s.title);
-  const grouped=rows=>rows.filter(r=>squash(stem(r.trackName))===squash(base) &&
-    squash(r.artistName)===squash(s.artist) && rowCode(r) && rowCode(r)!=='romaji' && rowCode(r)!==code &&
-    (base!==s.title || stem(r.trackName)!==r.trackName) && verifiedEdition(s,r))
+  const base=editionBase(s.title);
+  const grouped=rows=>rows.filter(r=>editionStem(r.trackName)===squash(base) &&
+    (base!==s.title || editionBase(r.trackName)!==r.trackName) && verifiedEdition(s,r))
     .sort((a,b)=>Math.abs(s.dur-a.duration)-Math.abs(s.dur-b.duration))[0];
   const sibling=grouped(s.alts||[]);
   if(sibling){pairTracks(s,sibling);return;}
@@ -544,10 +625,23 @@ async function findEdition(s){
     const alt=grouped(rows);
     if(alt){pairTracks(s,alt);return;}
   }
-  const meta=await itunesFind(s.title,s.artist);
-  if(!current() || !meta?.artistId || Math.abs(meta.duration-s.dur)>3)return;
-  if(code==='en' && !edition(s.title) && !(meta.jp?.length || /K-Pop|Mandopop|Cantopop|Thai Pop|V-Pop/i.test(meta.genre||'')) &&
-     !/[(（](?:Japanese|Korean|Thai|Vietnamese|日本語|韓国語|日语|韩语)/i.test(s.title))return;
+  let meta=await itunesFind(s.title,s.artist);
+  if(!current())return;
+  // The first storefront may have a translated title or a longer single.
+  const home=({ja:'JP',ko:'KR',th:'TH',vi:'VN'})[code];
+  if(!meta?.artistId && home){
+    const local=await itSearch(s.title+' '+s.artist,home);
+    if(!current())return;
+    const hit=local?.find(r=>sameSong(r,s.title) && squash(r.artistName)===squash(s.artist) &&
+      !versionTag(r.trackName+' '+(r.collectionName||'')) && Math.abs(r.trackTimeMillis/1000-s.dur)<=3);
+    if(hit)meta={artistId:hit.artistId,trackId:hit.trackId,duration:hit.trackTimeMillis/1000};
+  }
+  if(!meta?.artistId || !meta.duration)return;
+  const durations=[meta.duration,...(meta.covers||[]).map(c=>c[1])].filter(Boolean);
+  const closest=durations.sort((a,b)=>Math.abs(a-s.dur)-Math.abs(b-s.dur))[0];
+  if(Math.abs(closest-s.dur)>3)return;
+  meta={...meta,duration:closest};
+  if(code==='en' && base===s.title && !(meta.jp?.length || /K-Pop|Mandopop|Cantopop|Thai Pop|V-Pop/i.test(meta.genre||'')))return;
   const linked=await catalogueEdition(s,meta,code,current);
   if(!current())return;
   if(linked===null)return;
@@ -726,14 +820,14 @@ function orderMatches(rows, title, names, duration, version = versionTag(title))
   if (out.sure && !duration && scored.some(x => x.safe && !close(x.r,best.r) &&
       x.r.duration && best.r.duration &&
       /\bost\b|soundtrack|เพลงประกอบ/i.test([x.r.albumName,best.r.albumName].join(' ')) &&
-      [x.r,best.r].some(r => ['ko','th'].includes(lyricLang(r))))) out.sure = false;
+      [x.r,best.r].some(r => ['ja','ko','th','vi'].includes(lyricLang(r))))) out.sure = false;
   // Prefer native lyrics over a romanised upload only for an already
   // confirmed cut with multiple equally ranked uploads at the same length.
   if (out.sure && !edition(title) && !version && tied.length >= 3 &&
       best.r.syncedLyrics && lyricLang(best.r) === 'other') {
     const native = tied.filter(x => x.safe && close(x.r,best.r) &&
-      Math.abs(x.r.duration-best.r.duration) <= 1 && ['ko','th'].includes(lyricLang(x.r)));
-    if (native.length >= 2 && native.every(x => lyricLang(x.r) === lyricLang(native[0].r))) {
+      Math.abs(x.r.duration-best.r.duration) <= 1 && ['ja','ko','th','vi'].includes(lyricLang(x.r)));
+    if (native.length >= 2 && sungCode('other',best.r.trackName,best.r.syncedLyrics)!=='en' && native.every(x => lyricLang(x.r) === lyricLang(native[0].r))) {
       out.splice(out.indexOf(native[0].r),1);
       out.unshift(native[0].r);
     }
@@ -2007,9 +2101,10 @@ function openRecord(rec, alts, plainReading=false, preferJapanese=false) {
   setLine($('#sT'), esc((lang==='ja'?song.title:simp(song.title)) || 'Lyrics'));
   const syncTag = song.estimated ? 'Estimated' : !song.timed ? 'Lyrics only' : song.wordSync ? 'Word synced' : 'Synced';
   setLine($('#sA'), esc(lang==='ja'?song.artist:artistLine(song.artist)));
-  song.provider = song.key.startsWith('k') ? 'KuGou' : song.key.startsWith('s') ? 'StreetVoice' : song.key.startsWith('a') ? 'AMLL' : song.key.startsWith('p') ? 'LyricPinyin' : 'LRCLIB';
+  song.provider = providerName(song.key);
   const tags = [syncTag, song.provider, lang === 'zh' ? (song.yue ? 'Cantonese' : '') : plainReading ? (lang==='ja'?'Japanese':'Thai') : LANG_TAG[lang], song.duet ? 'Duet' : '', versionTag(song.title + ' ' + (song.album || '')), song.toSimp ? '繁→简' : ''];
   if (edition(song.title)) tags.push(edition(song.title));
+  restoreEntries(song);
   const other=alternateLanguage(song);
   showEdition(song,other);
   song.tags = tags;
@@ -2515,14 +2610,16 @@ function openSongInfo() {
   loadAbout(song);
 }
 function setLanguageSlider(on){
+  if(song)song.pickerOpen=on;
   $('#languageRow').hidden=!on;
   $('#toggleLanguage').setAttribute('aria-expanded',String(on));
 }
 $('#toggleLanguage').onclick=e=>{
   e.stopPropagation();
   const open=$('#languageRow').hidden;
+  if(open)renderEntries(song);
   setLanguageSlider(open);
-  if(open && e.detail===0)$('#bLanguage input')?.focus({preventScroll:true});
+  if(open && e.detail===0)($('#bLanguage').hidden?$('#entryChoices button'):$('#bLanguage input'))?.focus({preventScroll:true});
 };
 $('#hideLanguage').onclick=()=>{
   setLanguageSlider(false);
@@ -2531,8 +2628,17 @@ $('#hideLanguage').onclick=()=>{
 document.addEventListener('pointerdown',e=>{
   if(!$('#languageRow').hidden && !e.target.closest('#toggleLanguage,#languageRow'))setLanguageSlider(false);
 });
-function switchEdition(){
-  const other=song && alternateLanguage(song);
+$('#entryChoices').onclick=e=>{
+  const key=e.target.closest('[data-entry]')?.dataset.entry;
+  if(!key || !song)return;
+  const choice=entryChoices(song).find(r=>keyOf(r)===key);
+  if(!choice)return;
+  setLanguageSlider(false);
+  if(key!==song.key)switchEdition(choice);
+  $('#toggleLanguage').focus({preventScroll:true});
+};
+function switchEdition(choice){
+  const other=choice || (song && alternateLanguage(song));
   if (!other)return;
   const previous=song, back=asTrack(previous), t=now(), wasPaused=paused;
   const resume=mode==='run' && !ended && previous.timed && !previous.estimated &&
@@ -2542,7 +2648,7 @@ function switchEdition(){
   openRecord(rec,[back,...(previous.alts||[]).filter(r=>keyOf(r)!==previous.key)],(rowCode(other)==='ja' && !jaReader)||(rowCode(other)==='th' && !thaiReader));
   if(song.record!==rec)return;
   const active=song;
-  pairTracks(active,back);
+  if(!choice)pairTracks(active,back);
   if(active.lang==='ja' && !jaReader)loadJapanese().then(r=>addRomaji(active,r));
   if(active.lang==='th' && !thaiReader)loadThai().then(r=>{
     if(song!==active || !r)return;

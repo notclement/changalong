@@ -4,11 +4,11 @@ const nodes={},el=id=>nodes[id]??={addEventListener(){},setAttribute(){},querySe
 const c=vm.createContext({document:{querySelector:el,querySelectorAll:()=>[],addEventListener(){}},location:{origin:'https://test.invalid'},localStorage:{getItem(){return null},setItem(){}},innerWidth:390,addEventListener(){},URLSearchParams,console});
 c.window=c;
 vm.runInContext(fs.readFileSync('app.js','utf8').split('/* ---------- boot')[0]+
-  'window.display=s=>{song=s;showEdition(s,window.english)};window.discover=s=>{song=s;searchSuggestions=async()=>window.hint;jsonp=async url=>({results:url.includes("limit=200")?window.catalog||[]:window.jpRows});return findEdition(s)};window.run=(s,started,prefer)=>{song=s;mode=started?"run":"wait";running=started;cur=started?2:-1;follow=true;base=0;jaReader={};openRecord=r=>window.opened=r;itunesFind=async()=>window.meta;jsonp=async()=>window.jp;api=async()=>window.rows;loadJapanese=()=>Promise.resolve(null);return japaneseEdition(s,prefer)};}',c);
-const base={title:'Moon',artist:'Sky',lang:'other',lrc:'I know you are here with me',key:'l1',dur:200};
+  'window.entries=entryChoices;window.display=s=>{song=s;showEdition(s,window.english)};window.discover=s=>{song=s;searchSuggestions=async()=>window.hint;jsonp=async url=>({results:url.includes("limit=200")?window.catalog||[]:window.jpRows});return findEdition(s)};window.run=(s,started,prefer)=>{song=s;mode=started?"run":"wait";running=started;cur=started?2:-1;follow=true;base=0;jaReader={};openRecord=r=>window.opened=r;itunesFind=async()=>window.meta;jsonp=async()=>window.jp;api=async()=>window.rows;loadJapanese=()=>Promise.resolve(null);return japaneseEdition(s,prefer)};}',c);
+const base={title:'Moon',artist:'Sky',lang:'other',lrc:'I know you are here with me and the rain',key:'l1',dur:200};
 const local={artistName:'Sky',trackName:'月',trackId:21,artistId:35,trackTimeMillis:200100};
 const lyrics=t=>Array.from({length:19},(_,i)=>'[0'+Math.floor(i/6)+':'+String((i%6)*10).padStart(2,'0')+']'+t+i).join('\n');
-Object.assign(base,{timed:true,lrc:lyrics("I know you are here with me")});
+Object.assign(base,{timed:true,lrc:lyrics("I know you are here with me and the rain")});
 const row={...local,id:88,duration:200,syncedLyrics:lyrics('月がきれい')};
 async function run({record,apple,hit,started=false,prefer=true}={}){
  c.opened=null;el('#bLanguage').hidden=true;
@@ -24,7 +24,7 @@ async function run({record,apple,hit,started=false,prefer=true}={}){
    await run(x);assert.equal(c.opened,null);assert.equal(el('#bLanguage').hidden,true);
  }
  console.log('Japanese alternate, delayed playback, edition and identity checks passed');
- const current={...base,title:'Moon (English Version)',lrc:lyrics('I know you are here with me'),record:{dur:200},timed:true};
+ const current={...base,title:'Moon (English Version)',lrc:lyrics('I know you are here with me and the rain'),record:{dur:200},timed:true};
  const related={...row,trackName:'Moon',syncedLyrics:lyrics('하늘이 아름답다')};
  const check=async(records,expected,extra={})=>{
    const track={...current,...extra};
@@ -48,7 +48,7 @@ async function run({record,apple,hit,started=false,prefer=true}={}){
    const t=i*interval;
    return '['+String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0')+']'+word+i;
  }).join('\n');
- const linked={...current,lrc:timed('I know you are here with me',5)};
+ const linked={...current,lrc:timed('I know you are here with me and the rain',5)};
  c.catalog=[local,{...local,trackId:23,trackName:'朝'}];
  const alt={...row,syncedLyrics:timed('月がきれい',5)};
  const unrelated={...row,id:89,trackName:'朝',syncedLyrics:timed('朝は寒い',4)};
@@ -73,7 +73,7 @@ async function run({record,apple,hit,started=false,prefer=true}={}){
  c.catalog=[{...local,trackId:22,trackName:linked.title}];
  const native={...linked,title:'月',lang:'ja',lrc:alt.syncedLyrics};
  for(const [candidate,ok] of [[english,true],[{...english,artistName:'Other'},false],
-   [{...english,syncedLyrics:timed('I know you are here with me',4)},false],
+   [{...english,syncedLyrics:timed('I know you are here with me and the rain',4)},false],
    [{...english,albumName:'Live'},false],[{...english,duration:211},false],
    [{...english,syncedLyrics:timed('kimi wa koko ni',5)},false]]){
    c.rows=[candidate];c.english=candidate;
@@ -106,7 +106,25 @@ async function run({record,apple,hit,started=false,prefer=true}={}){
  c.jpRows=[{...local,trackName:'nightsky'},{...local,trackId:23,trackName:'Night Sky'}];
  await testPair(international,[alt],undefined);
 
+ // Multiple same-artist uploads, including unsynced lyrics, are manual choices.
+ const manual={...native,alts:[alt,alt,{...alt,id:111,syncedLyrics:null,plainLyrics:'Words'},
+   {...alt,id:112,artistName:'A cover'}, {...alt,id:113,trackName:'月光'}, {...alt,id:114,instrumental:true}]};
+ assert.deepEqual(Array.from(c.entries(manual),r=>r.id),[1,88,111]);
+ vm.runInContext(fs.readFileSync('vendor/vi.js','utf8'),c);
+ for(const [lang,label,phrase] of [['ja','Japanese','月がきれい'],['ko','Korean','사랑하는 나의 하늘'],
+   ['th','Thai','รักเธอมากที่สุด'],['vi','Vietnamese','Tình yêu của em và anh trong những ngày mưa']]){
+   const original={...row,trackName:'Moon ('+label+' Version)',syncedLyrics:timed(phrase,5)};
+   const intl={...linked,alts:[original]};
+   await c.discover(intl);
+   assert.equal(intl.languageOption?.id,88,label);
+   const back={...linked,title:original.trackName,lang,lrc:original.syncedLyrics,alts:[english]};
+   await c.discover(back);
+   assert.equal(back.languageOption?.id,92,label);
+   const wrong={...linked,alts:[{...original,albumName:'Live'}]};
+   c.rows=[];c.catalog=[];c.jpRows=[];
+   await c.discover(wrong);
+   assert.ok(!wrong.languageOption);
+ }
  console.log('Language selector, artist, live, duration, credits and alternate script checks passed');
 
 })();
-

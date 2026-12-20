@@ -317,7 +317,17 @@ html,body,button,a,input,.seg,#stage{touch-action:manipulation}
   #sing.expanded .shead:has(#toggleLanguage:not([hidden])){grid-template-columns:88px minmax(0,1fr) 44px 44px}
 }
 #languageRow{position:absolute;top:calc(100% - 3px);left:50%;transform:translateX(-50%);z-index:4;display:flex;align-items:center;max-width:96%;width:260px;padding-left:4px;border-radius:24px;background:var(--sf);box-shadow:0 4px 16px #0005;border:1px solid var(--faint)}
-#hideLanguage{width:44px;height:44px;font-size:21px;color:var(--dim);flex:none}
+#languageRow:has(#entryChoices:not([hidden])){width:340px;flex-wrap:wrap;padding:3px 5px;border-radius:18px}
+#languageRow:has(#entryChoices:not([hidden])) #bLanguage[hidden]+#hideLanguage::before{content:"Lyrics versions";position:absolute;left:14px;font-size:14px;color:var(--ink);font-weight:600}
+#entryChoices{flex:0 0 100%;overflow:auto;overscroll-behavior:contain;max-height:min(32dvh,260px);border-top:1px solid var(--faint)}
+#entryChoices button{display:flex;align-items:center;text-align:left;gap:6px;width:100%;min-height:48px;padding:6px 8px;border-radius:12px}
+#entryChoices button:is(:active,[aria-current=true]){background:var(--sf2)}
+#entryChoices button[aria-current=true]::before{content:"✓";color:var(--hl)}
+#entryChoices .entry-name{flex:1;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#entryChoices small{display:block;font-size:11px;color:var(--dim)}
+#entryChoices .badge{flex:none;color:var(--ink)}
+#entryChoices small{overflow:hidden;text-overflow:ellipsis}
+#hideLanguage{margin-left:auto;width:44px;height:44px;font-size:21px;color:var(--dim);flex:none}
 #bLanguage{height:36px;flex:1;min-width:0}
 #bLanguage span{font-size:11px}
 #bLanguage small{font-size:10px}
