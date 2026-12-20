@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, AMLL, LyricPinyin or StreetVoice, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.36';
+const VERSION = '1.3.37';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -790,6 +790,54 @@ function remixCredit(mix,artist,other){
   return singerKey(artist+';'+mix.credit)===singerKey(other);
 }
 
+// A provider can list just the lead on a collaboration. Verify the full
+// credit independently and keep a different cut's clock out of playback.
+const albumKeyForCredit=a=>squash((a||'').replace(/\s*[-–]\s*(single|ep)$/i,''));
+async function completeCredit(list,title,artist,seconds,resolveCut){
+  const full=singerParts(artist), lead=singerKey(splitSingers(artist)[0]);
+  if(full.length<2 || new Set(full).size!==full.length || !lead || versionTag(title) || edition(title))return list;
+  const base=squash(title);
+  if(!base || /\b(?:mv|music video|lofi|sped up|slowed|radio edit)\b/i.test(title))return list;
+  const matches=list.filter(r=>squash(r.trackName)===base && !versionTag(r.albumName) &&
+    !edition(r.albumName) && singerParts(r.artistName||'').some(a=>full.includes(a)));
+  const candidates=matches.filter(r=>{
+    const parts=singerParts(r.artistName);
+    return !r.regionalHint && !r.instrumental && !r.sourceUrl && r.duration>0 && r.albumName &&
+      (parts.includes(lead) || parts.length>=2) && parts.length<full.length && parts.every(a=>full.includes(a)) &&
+      new Set(parts).size===parts.length;
+  });
+  if(!candidates.length || candidates.length!==matches.length)return list;
+  const meta=await resolveCut(boundedApple(title,artist));
+  if(!meta?.uniqueCut || !meta.cuts?.length || !meta.duration ||
+     (seconds && Math.abs(meta.duration-seconds)>3))return list;
+  const near=(a,b)=>Math.abs(a-b)<=1.5;
+  const supported=candidates.filter(r=>{
+    const album=albumKeyForCredit(r.albumName);
+    const nearby=meta.cuts.filter(c=>near(c.duration,r.duration));
+    if(nearby.some(c=>c.parts.some(a=>full.includes(a)) && !full.every(a=>c.parts.includes(a))))return false;
+    const cuts=nearby.filter(c=>c.album===album);
+    if(!album || !cuts.length || !cuts.every(c=>full.every(a=>c.parts.includes(a))))return false;
+    const exact=meta.cuts.some(c=>c.album===album && c.parts.length===full.length &&
+      full.every(a=>c.parts.includes(a)) && near(c.duration,meta.duration));
+    if(!exact)return false;
+    if(cuts.some(c=>c.parts.length===full.length) && near(r.duration,meta.duration) &&
+       (!seconds || near(r.duration,seconds)))return true;
+    // A reissue may add a distributor credit and trim a few seconds of silence.
+    // Require a matching single, all performers and untimed text only.
+    return !r.syncedLyrics && r.plainLyrics && !/\[\d+:\d+/.test(r.plainLyrics) &&
+      album===base && cuts.every(c=>c.parts.length===full.length+1) &&
+      Math.abs(r.duration-meta.duration)<=Math.min(7,meta.duration*.025) && (!seconds || Math.abs(r.duration-seconds)<=7);
+  });
+  if(supported.length!==matches.length || supported.some(r=>!near(r.duration,supported[0].duration) ||
+     singerKey(r.artistName)!==singerKey(supported[0].artistName)))return list;
+  const best=supported.find(r=>r.syncedLyrics)||supported[0];
+  if(supported.some(r=>r.syncedLyrics && r.syncedLyrics!==best.syncedLyrics))return list;
+  const art=meta.cuts.find(c=>near(c.duration,best.duration) && c.album===albumKeyForCredit(best.albumName))?.art;
+  const result=[{...best,artistName:artist,creditArt:art},...list.filter(r=>r!==best)];
+  result.sure=result.matched=true;
+  return result;
+}
+
 // Only the supplied metadata and verified aliases authorize opening a recording.
 // Guesses from variant searches can be displayed but cannot authorize an open.
 function orderMatches(rows, title, names, duration, version = versionTag(title)) {
@@ -1392,6 +1440,10 @@ async function findCandidates(title, artist, onStep, duration, music) {
       if(resolved.sure && resolved[0].syncedLyrics && edition(resolved[0].trackName)===edition(title))choices=resolved;
     }
   }
+  if(!choices.sure && !choices.matched && A && !credit && !query.failed()){
+    choices=await completeCredit(choices,title,A,duration || linkedSeconds,resolveCut);
+    query.check();
+  }
   if(!credit)choices=await suggestSinger(title,A,choices,query,onStep);
   const recovered=await recoverTitle(title,A,choices,query,onStep);
   if (pool.size || recovered.length || recovered.hint) return lastResort(recovered,title,names,duration || credit?.duration,query,onStep);
@@ -1519,7 +1571,8 @@ const itSearch = async (term, country) => { const d = await jsonp('https://itune
 // Coalesce cover and duration lookups for the same recording.
 const applePending = new Map();
 async function itunesFind(title, artist) {
-  const k = (/^[\x20-\x7e]+$/.test(title)?'it4.':'it3.') + squash(title) + '|' + squash(artist);
+  const k = artist && singerParts(artist).length>1 ? 'it5.'+JSON.stringify([squash(title),singerParts(artist)]) :
+    (/^[\x20-\x7e]+$/.test(title)?'it4.':'it3.') + squash(title) + '|' + squash(artist);
   const cached = store.get(k,null);
   if (cached) return cached;
   if (!applePending.has(k)) {
@@ -1569,7 +1622,12 @@ async function appleTrack(title,artist,k) {
       if (zhPart(tw.trackName)) zhTitle=tw.trackName;
     }
   }
-  const v = hit ? { trackId:hit.trackId, artistId:hit.artistId, genre:hit.primaryGenreName||'', jp: rs.filter(r=>r.artistId && r.artistId===hit.artistId && Number.isSafeInteger(r.trackId) &&
+  const cuts=hit && artist && singerParts(artist).length>1 && squash(hit.trackName)===squash(title) ?
+    rs.filter(r=>r.trackTimeMillis>0 && r.artistName && squash(r.trackName)===squash(title) &&
+      !versionTag(r.collectionName) && !edition(r.collectionName)).map(r=>({
+        art:r.artworkUrl100,parts:singerParts(r.artistName),album:albumKeyForCredit(r.collectionName),duration:r.trackTimeMillis/1000
+      })) : undefined;
+  const v = hit ? { cuts, trackId:hit.trackId, artistId:hit.artistId, genre:hit.primaryGenreName||'', jp: rs.filter(r=>r.artistId && r.artistId===hit.artistId && Number.isSafeInteger(r.trackId) &&
       /^(?:J-Pop|J-Rock|Japanese|Anime|アニメ|歌謡曲|演歌)/i.test(r.primaryGenreName) && pick([r]))
       .slice(0,6).map(r=>[r.trackId,r.trackTimeMillis]), covers: rs.filter(r=>r.artworkUrl100 && (r===hit || pick([r]))).slice(0,6)
       .map(r=>[r.collectionName||'',r.trackTimeMillis/1000,r.artworkUrl100]),
@@ -1599,7 +1657,7 @@ function songCover(img,s){
   if(!s.artist || !s.title || typeof Image==='undefined')return;
   itunesFind(s.title,s.artist).then(meta=>{
     if(s!==song)return;
-    const url=coverUrl(meta,s.album,s.dur);
+    const url=coverUrl(s.creditArt ? {art:s.creditArt,duration:s.dur} : meta,s.album,s.dur);
     if(!url)return;
     img.onload=()=>{if(song===s && img.src===url){img.hidden=false;refitAll();}};
     img.onerror=()=>{img.hidden=true;};
@@ -1938,7 +1996,7 @@ function rememberHistory(rec, lang) {
 function recordFromTrack(r) {
   const title=bilingualTitle(r.trackName);
   const local=title && lyricLang(r)==='zh' && !versionTag(r.trackName) && !edition(r.trackName);
-  return { key:keyOf(r), title:local ? title.chinese : r.trackName, englishTitle:r.englishTitle || (local ? title.latin : ''), artist:r.artistName, album:r.albumName, dur:r.duration || 0,
+  return { key:keyOf(r), creditArt:r.creditArt, title:local ? title.chinese : r.trackName, englishTitle:r.englishTitle || (local ? title.latin : ''), artist:r.artistName, album:r.albumName, dur:r.duration || 0,
     lrc:r.syncedLyrics || r.plainLyrics || '', sourceUrl:r.sourceUrl };
 }
 // Untimed tracks have no audio clock. Start from the listener's tap, using the

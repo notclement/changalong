@@ -359,5 +359,42 @@ async function interactions(){
    assert.equal((await findByMeta(sv.trackName,sv.artistName))[0].id,941);
    assert(!seen.some(url=>url.includes('/streetvoice?')));
    console.log('StreetVoice fallback, version guards and provider priority passed');
+   ctx.fetch=async()=>Response.json([]);
+   const trio='Sky, Moon & Sun';
+   async function partial(t, overrides={}, extra=[], other=[], credit=trio, unavailable=false){
+     const track={trackName:t,artistName:credit,collectionName:t+' - Single',trackTimeMillis:200000,trackId:44};
+     ctx.test.useApple(async()=>unavailable ? null : {results:[track,...extra.map(x=>({...track,...x}))]});
+     rows=[{...row(t,'Sky',616),albumName:t,...overrides},...other.map(x=>({...row(t,'Sky',617),albumName:t,...x}))];
+     return findByMeta(t,credit);
+   }
+   for(const t of ['별빛','แสงดาว','星の光','Ánh Sao','星光','Clear Skies']){
+     const found=await partial(t);
+     assert.ok(found.sure,t);
+     assert.equal(found[0].artistName,trio);
+     assert.equal(found[0].id,616);
+   }
+   const plainCut={duration:315,syncedLyrics:null,plainLyrics:'Rain'};
+   const reissue={artistName:'Sky, Moon, Sun & Label',trackTimeMillis:315264};
+   const rain='Rainfall';
+   ctx.test.useApple(async()=>({results:[{artistName:trio,trackTimeMillis:321081},reissue]
+     .map(x=>({...x,trackName:rain,collectionName:rain+' - Single',trackId:42}))}));
+   rows=[{...row(rain,'Sky'),albumName:rain,...plainCut}];
+   const words=await findByMeta(rain,trio);
+   assert.ok(words.sure && !words[0].syncedLyrics);
+   rows[0].syncedLyrics='[00:02]Rain';
+   assert.ok(!(await findByMeta(rain,trio)).sure);
+   for(const args of [
+     ['Solo',{},[{artistName:'Sky',collectionName:'Another'}]],
+     ['Night (MV)'],['Night (Live)'],['Night (Acoustic)'],['Night (Remix)'],
+     ['Wrong lead',{artistName:'Cloud'}],['Guest only',{artistName:'Moon'}],
+     ['Extra guest',{artistName:'Sky & Cloud'}],['Different duration',{duration:212}],
+     ['Missing length',{duration:0}],['Missing album',{albumName:''}],
+     ['Different album',{albumName:'Collection'}],['Different cut',{albumName:'Live'}],
+     ['Other remix',{trackName:'Other remix (DJ Remix)'}],['Another language',{trackName:'Another language (English Version)'}],
+     ['Competing cut',{},[{trackTimeMillis:220000}]],['Conflicting lyrics',{},[],[{syncedLyrics:'[00:10]different'}]],
+     ['No catalogue',{},[],[],trio,true],['Other singer',{},[],[{artistName:'Sky & Rain'}]],
+     ['Lead substring',{artistName:'Skylar'}],['One artist',{artistName:'Sky'},[],[],'Skylar']
+   ])assert.ok(!(await partial(...args)).sure,args[0]);
+   console.log('Partial credits, competing recordings and catalogue outage passed');
    console.log('Search interactions passed');
 }
