@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, AMLL, LyricPinyin or StreetVoice, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.35';
+const VERSION = '1.3.36';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -481,9 +481,13 @@ function entryChoices(s){
   const entries=new Map();
   if(!s.artist || !s.title || !s.alts?.length)return [];
   const name=t=>String(t||'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
+  const mix=namedRemix(s.title);
   for(const r of s.alts){
-    if(!r || r.instrumental || !(r.syncedLyrics||r.plainLyrics) || keyOf(r)===s.key ||
-       name(r.artistName)!==name(s.artist) || name(r.trackName)!==name(s.title))continue;
+    if(!r || r.instrumental || !(r.syncedLyrics||r.plainLyrics) || keyOf(r)===s.key)continue;
+    if(mix){
+      if(!sameRemix(mix,r.trackName) || !(sameSinger(r,[s.artist]) ||
+        remixCredit(mix,s.artist,r.artistName) || remixCredit(mix,r.artistName,s.artist)))continue;
+    }else if(name(r.artistName)!==name(s.artist) || name(r.trackName)!==name(s.title))continue;
     entries.set(keyOf(r),r);
   }
   if(!entries.size)return [];
@@ -769,12 +773,35 @@ function titleKey(title) {
 }
 const sameSong = (r,t) => !!cleanT(t) && titleKey(r.trackName)===titleKey(t);
 
+// Providers may credit the named remixer as an additional artist.
+// Keep both the base title and the exact remix name, even for dash suffixes.
+function namedRemix(title){
+  const m=String(title||'').normalize('NFKC').match(/^(.+?)(?:\s*[(\[【]|\s+[-–—]\s+)([^()[\]【】]+?)\s+remix[)\]】]?\s*$/i);
+  if(!m)return null;
+  const base=squash(m[1]),name=squash(m[2]);
+  return base && name ? {base,name,credit:m[2].trim()} : null;
+}
+function sameRemix(mix,title){
+  const other=namedRemix(title);
+  return other && other.base===mix.base && other.name===mix.name;
+}
+function remixCredit(mix,artist,other){
+  if(!artist || !other || singerParts(artist).includes(singerKey(mix.credit)))return false;
+  return singerKey(artist+';'+mix.credit)===singerKey(other);
+}
+
 // Only the supplied metadata and verified aliases authorize opening a recording.
 // Guesses from variant searches can be displayed but cannot authorize an open.
 function orderMatches(rows, title, names, duration, version = versionTag(title)) {
   const target = squash(cleanT(title));
+  const mix=version==='Remix' && namedRemix(title);
+  const anchors=mix && !duration ? rows.filter(r=>sameRemix(mix,r.trackName) &&
+    sameSinger(r,names) && r.duration>0).map(r=>r.duration) : [];
   const scored = rows.map(r => {
-    const exact = sameSong(r,title), singer = sameSinger(r,names);
+    const exact = mix ? sameRemix(mix,r.trackName) : sameSong(r,title);
+    const singer = sameSinger(r,names) || (mix && exact &&
+      names.some(a=>remixCredit(mix,a,r.artistName)) &&
+      (!anchors.length || anchors.some(d=>Math.abs(d-r.duration)<=3)));
     const ver = versionTag(r.trackName + ' ' + (r.albumName || ''));
     const delta = duration && r.duration ? Math.abs(duration-r.duration) : null;
     const partial = target && squash(r.trackName).includes(target);
@@ -1502,11 +1529,15 @@ async function itunesFind(title, artist) {
   return applePending.get(k);
 }
 async function appleTrack(title,artist,k) {
-  const pick = rs => rs.find(r => sameSong(r,title) && versionTag(r.trackName)===versionTag(title) && edition(r.trackName)===edition(title)
-    && (!artist || sameSinger(r,[artist])));
+  const mix=namedRemix(title);
+  const primary=mix && artist && splitSingers(artist).filter(a=>singerKey(a)!==singerKey(mix.credit)).join(' & ');
+  const credit=primary && remixCredit(mix,primary,artist) ? primary : artist;
+  const pick = rs => rs.find(r => (mix ? sameRemix(mix,r.trackName) : sameSong(r,title)) &&
+    versionTag(r.trackName)===versionTag(title) && edition(r.trackName)===edition(title) &&
+    (!artist || sameSinger(r,[artist,credit]) || (mix && remixCredit(mix,artist,r.artistName))));
   // Search the short name, then verify the entire soundtrack credit.
   const short=simplified(title).replace(/\s*[-–—（(]\s*(?:电影|电视剧|影集|剧集|动画|动漫|网剧)《[^》]+》\s*(?:主题曲|片头曲|片尾曲|插曲|推广曲|宣传曲)[）)]?$/u,'');
-  const term = ((short || simplified(title)) + ' ' + (artist || '')).trim();
+  const term = ((short || simplified(title)) + ' ' + (credit || '')).trim();
   const mixedCredit=zhPart(artist) && /[a-z]/i.test(artist);
   const country = zhPart(title) && !mixedCredit ? 'TW' : 'SG';
   let rs = await itSearch(term,country); if (rs == null) return null;

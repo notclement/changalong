@@ -52,6 +52,27 @@ async function main(){
 main().catch(e=>{console.error(e);process.exitCode=1});
 
 async function interactions(){
+  const mix='River (North Remix)';
+  const plain={...row(mix,'Sky',401),syncedLyrics:null,plainLyrics:'River'};
+  const synced=row(mix,'sky; North',402);
+  rows=[plain,synced];
+  const chosen=await findByMeta(mix,'Sky');
+  assert.ok(chosen.sure);
+  assert.equal(chosen[0].id,402);
+  rows=[{...synced,trackName:'River - North Remix',artistName:'North, Sky'}];
+  assert.ok((await findByMeta(mix,'Sky')).sure);
+  for(const other of [
+    {...synced,artistName:'Other; North'}, {...synced,artistName:'Sky; Guest'},
+    {...synced,artistName:'Sky; North; Guest'}, {...synced,artistName:'Sky',trackName:'River (South Remix)'},
+    {...synced,artistName:'Sky',trackName:'River (Remix)'}, {...synced,duration:223},
+    {...synced,trackName:'River',albumName:'River (South Remix)'}
+  ]){
+    rows=[other,plain];
+    assert.equal((await findByMeta(mix,'Sky'))[0].id,401);
+  }
+  rows=[synced];
+  assert.ok(!(await findByMeta('River','Sky')).sure);
+
   rows = [row('Hello','Adele'),row('Hello Again','Other',2),row('Hello','Adele',3)];
   requests = [];
   await doSearch('Hello');
