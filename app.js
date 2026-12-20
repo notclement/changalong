@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, AMLL, LyricPinyin or StreetVoice, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.33';
+const VERSION = '1.3.34';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -376,13 +376,46 @@ async function catalogueEdition(s,meta,code,current){
     for(const old of keys.slice(8))try{localStorage.removeItem('pk.'+old);}catch{}
     store.set('edCatalogKeys',keys.slice(0,8));store.set(key,catalog);
   }
+  const nearby=catalog.rows.filter(([, ,dur])=>Math.abs(dur-s.dur)<=3);
   const possible=new Map();
-  for(const [title,artist,dur,id] of catalog.rows){
-    if(id===meta.trackId || Math.abs(dur-s.dur)>3 || sameSong({trackName:title},s.title))continue;
+  for(const [title,artist,dur,id] of nearby){
+    if(id===meta.trackId || sameSong({trackName:title},s.title))continue;
     const marked=edition(title);
     if(code==='en' ? marked==='English' : marked!=='English')continue;
     const delta=Math.abs(dur-meta.duration);
     if(!possible.has(title)||possible.get(title).delta>delta)possible.set(title,{title,artist,dur,delta});
+  }
+  // A localized storefront can name the original in English without a version tag.
+  // Join on recording IDs, keeping reissues until after the storefront lookup.
+  const unmarkedEnglish=code!=='en' && nearby.some(([title])=>/[a-z]/i.test(title) &&
+    !edition(title) && !sameSong({trackName:title},s.title));
+  if(country!=='SG' && (possible.size>4 || unmarkedEnglish)){
+    const originals=nearby.filter(([title,,,id])=>Number.isSafeInteger(id) && !edition(title) &&
+      (code==='en' ? possible.has(title) : sameSong({trackName:title},s.title)));
+    const ids=[...new Set(originals.map(r=>r[3]))];
+    if(ids.length && ids.length<=30){
+      const intl=await jsonp('https://itunes.apple.com/lookup?country=SG&id='+ids.join(','));
+      if(!current())return;
+      const linked=new Map();
+      for(const [native,,seconds,id] of originals){
+        const local=intl?.results?.find(r=>r.trackId===id && r.artistId===meta.artistId &&
+          r.trackName && Math.abs(r.trackTimeMillis/1000-seconds)<=1 && !versionTag(r.trackName+' '+(r.collectionName||'')));
+        if(!local || sameSong(local,native))continue;
+        for(const [title,artist,dur,otherId] of nearby){
+          if(otherId===id || edition(title) || !sameSong(local,title))continue;
+          if(code==='en'){
+            if(sameSong(local,s.title))linked.set(native,possible.get(native));
+          }else if(!sameSong(local,s.title)){
+            linked.set(title,{title,artist,dur,delta:Math.abs(dur-meta.duration)});
+          }
+        }
+      }
+      if(possible.size>4){
+        if(linked.size!==1)return null;
+        possible.clear();
+      }
+      for(const [name,cut] of linked)possible.set(name,cut);
+    }
   }
   const cuts=[...possible.values()].sort((a,b)=>a.delta-b.delta);
   if(cuts.length>4)return null;

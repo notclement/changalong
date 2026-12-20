@@ -85,6 +85,27 @@ async function run({record,apple,hit,started=false,prefer=true}={}){
    assert.equal(active.languageOption?.id,ok?92:undefined);
  }
 
+ // A crowded catalogue and an unmarked English edition, with distinct release IDs.
+ const letter={...english,trackName:'Night Sky'};
+ const testPair=async(original,rows,expected)=>{
+   c.rows=rows;
+   const active={...original,languageOption:null};
+   await c.discover(active);
+   assert.equal(active.languageOption?.id,expected);
+ };
+ c.catalog=[local,...['Night Sky','朝','雲','夕日','星'].map((trackName,i)=>({...local,trackId:22+i,trackName}))];
+ c.jpRows=[{...local,trackName:'nightsky'}];
+ c.hint='';
+ await testPair(native,[letter],92);
+ c.meta={...c.meta,trackId:22,jp:[[22,200100]]};
+ const international={...linked,title:'Night Sky'};
+ await testPair(international,[alt],88);
+ await testPair(international,[{...alt,syncedLyrics:unrelated.syncedLyrics}],undefined);
+ c.jpRows=[{...local,trackName:'nightsky',artistId:99}];
+ await testPair(international,[alt],undefined);
+ c.jpRows=[{...local,trackName:'nightsky'},{...local,trackId:23,trackName:'Night Sky'}];
+ await testPair(international,[alt],undefined);
+
  console.log('Language selector, artist, live, duration, credits and alternate script checks passed');
 
 })();
