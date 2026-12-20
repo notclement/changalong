@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, AMLL, LyricPinyin or StreetVoice, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.38';
+const VERSION = '1.3.39';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -39,7 +39,9 @@ let song = null;          // {key,title,artist,album,dur,timed,lines,alts}
 let mode = 'idle';        // idle | wait | run | tap
 let cur = -1, base = 0, t0 = 0, running = false, ended = false, follow = true, followT = 0, seeking = false;
 let lastResults = [], paused = false, yueOn = false, lastPrep = -1;
-const prefs = { vi:store.get('vi',false)===true, mode: store.get('mode', 'm-both') === 'm-py' ? 'm-py' : 'm-both', size: store.get('size2', Math.round(Math.min(60, Math.max(34, Math.min(innerWidth, 900) / 10)))), script: store.get('script', 'simp'), hl: store.get('hl', 'sweep'), skin: store.get('skin', 'dark'), translations: store.get('translations',false) === true };
+// Start everyone on once. Honor subsequent opt-outs across songs and releases.
+const translationPreference='translations.v2';
+const prefs = { vi:store.get('vi',false)===true, mode: store.get('mode', 'm-both') === 'm-py' ? 'm-py' : 'm-both', size: store.get('size2', Math.round(Math.min(60, Math.max(34, Math.min(innerWidth, 900) / 10)))), script: store.get('script', 'simp'), hl: store.get('hl', 'sweep'), skin: store.get('skin', 'dark'), translations: store.get(translationPreference,true) !== false };
 
 /* ---------- LRC + pinyin ---------- */
 // Returns lines with optional per-character times (ct) from enhanced LRC word tags: [00:12.00]<00:12.00>你<00:12.40>好<00:13.00>
@@ -2479,7 +2481,7 @@ $('#segTranslations').onclick = e => {
   const b=e.target.closest('button');
   if(!b)return;
   prefs.translations=b.dataset.v==='on';
-  store.set('translations',prefs.translations);
+  store.set(translationPreference,prefs.translations);
   applyPrefs();
   if(song)updateCaptions(song);
 };
@@ -2650,9 +2652,23 @@ function alignedEnglish(s,pairs) {
   if(lines.length!==s.lines.length || !lines.every((l,i)=>s.lines[i].credit || translations.has(l.text)))return null;
   return lines.map((l,i)=>s.lines[i].credit ? '' : translations.get(l.text));
 }
+// Inspect the selected lyrics, never the artist, title or another edition.
+// Even one line in a different script still needs the translation overlay.
+function englishOnly(s){
+  // A Cyrillic е sometimes appears inside otherwise Latin words in uploads.
+  const text=s.lines.filter(l=>!l.credit).map(l=>l.text).join('\n').normalize('NFKC')
+    .replace(/(?<=[a-z])\u0435|\u0435(?=[a-z])/gi,'e');
+  if(!/[a-z]/i.test(text) || /\p{L}/u.test(text.replace(/[a-z]/gi,'')))return false;
+  // Don't let a repeated English chorus mask a verse in another Latin-script language.
+  const common=/^(i|you|your|me|my|mine|we|our|us|they|them|she|he|his|her|the|a|an|it|this|that|is|am|are|was|were|be|to|for|with|and|in|on|of|at|from|when|if|but|so|all|have|do|can|what|who|how|why|will|don|t|ll|s|re|m|love|baby|please|stay|go|let|never|always|tonight|again|hello|goodbye|yeah|oh|no|yes)$/;
+  const lines=[...new Set(text.toLowerCase().split('\n'))].map(line=>line.match(/[a-z]+/g)||[]);
+  const phrases=lines.filter(words=>words.length>=3);
+  if(phrases.filter(words=>!words.some(w=>common.test(w))).length>phrases.length*.15)return false;
+  return sungCode('other',s.title,text)==='en' || lines.every(words=>words.every(w=>common.test(w)));
+}
 async function updateCaptions(s) {
   if(prefs.translations && !s.english) {
-    if(!providerId(s) || !MEANING_ORIGIN || !s.lines.length)return;
+    if(!providerId(s) || !MEANING_ORIGIN || !s.lines.length || englishOnly(s))return;
     const pairs=await translatedLines(s).catch(()=>null);
     if(song!==s || !prefs.translations)return;
     s.english=alignedEnglish(s,pairs);
