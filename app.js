@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, AMLL, LyricPinyin or StreetVoice, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.30';
+const VERSION = '1.3.31';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -380,7 +380,7 @@ async function catalogueEdition(s,meta,code,current){
   for(const [title,artist,dur,id] of catalog.rows){
     if(id===meta.trackId || Math.abs(dur-s.dur)>3 || sameSong({trackName:title},s.title))continue;
     const marked=edition(title);
-    if(code==='en' ? marked==='English' : marked!=='English')continue;
+    if(marked==='English')continue;
     const delta=Math.abs(dur-meta.duration);
     if(!possible.has(title)||possible.get(title).delta>delta)possible.set(title,{title,artist,dur,delta});
   }
@@ -410,7 +410,7 @@ function rowCode(r){return sungCode(lyricLang(r),r.trackName,r.syncedLyrics||r.p
 function showEdition(s,r){
   if(song!==s)return;
   const a=sungCode(s.lang,s.title,s.lrc), b=r && rowCode(r);
-  const enabled=b && a!==b;
+  const enabled=a==='en' && !!b && b!=='en' && b!=='romaji';
   $('#toggleLanguage').hidden=!enabled;
   setLanguageSlider(false);
   for(const control of [$('#bLanguage'),$('#infoLanguage')]){
@@ -478,7 +478,7 @@ function validEdition(r,code,duration){
 async function findEdition(s){
   const code=sungCode(s.lang,s.title,s.lrc);
   const current=()=>song===s && !s.languageOption;
-  if(!code || !s.artist || !s.dur || versionTag(s.title+' '+(s.album||'')) || !current())return;
+  if(code!=='en' || !s.artist || !s.dur || versionTag(s.title+' '+(s.album||'')) || !current())return;
   const cached=store.get('ed2.'+s.key,null);
   if(cached && cached.artist===s.artist && cached.title===s.title && Date.now()-cached.stamp<30*86400000){
     showEdition(s,cached.other);return;
@@ -497,11 +497,9 @@ async function findEdition(s){
     const alt=grouped(rows);
     if(alt){pairTracks(s,alt);return;}
   }
-  if(code==='romaji')return;
   const meta=await itunesFind(s.title,s.artist);
   if(!current() || !meta?.artistId || Math.abs(meta.duration-s.dur)>3)return;
-  // Avoid speculative AI calls on songs with no multilingual release signal.
-  if(!edition(s.title) && !(code==='ja' && meta.jp?.length) && !(code==='en' && (meta.jp?.length || /K-Pop|Mandopop|Cantopop|Thai Pop|V-Pop/i.test(meta.genre||''))) &&
+  if(!edition(s.title) && !(meta.jp?.length || /K-Pop|Mandopop|Cantopop|Thai Pop|V-Pop/i.test(meta.genre||'')) &&
      !/[(（](?:Japanese|Korean|Thai|Vietnamese|日本語|韓国語|日语|韩语)/i.test(s.title))return;
   const linked=await catalogueEdition(s,meta,code,current);
   if(!current())return;
@@ -602,15 +600,13 @@ async function japaneseEdition(s, prefer) {
 
 
 function alternateLanguage(s) {
+  if(sungCode(s.lang,s.title,s.lrc)!=='en')return null;
   if(s.languageOption)return s.languageOption;
-  if(s.lang==='ja' && s.englishTitle)return s.alts?.find(r=>lyricLang(r)==='other' &&
-    sameSinger(r,[s.artist]) && sameSong(r,s.englishTitle) && Math.abs(r.duration-s.dur)<=3) || null;
   if (!s.alts) return null;
   return s.alts.find(r=>keyOf(r)!==s.key && (sameFamily(s.title,r.trackName) || (s.englishTitle && sameFamily(s.englishTitle,r.trackName))) &&
     (sameSinger(r,[s.artist]) || (Math.abs(s.dur-r.duration)<=3 &&
       (s.englishTitle || bilingualTitle(s.lang==='zh'?s.title:r.trackName)))) &&
-    (s.lang==='zh' ? lyricLang(r)==='other' && (edition(r.trackName)==='English' || sameSinger(r,[s.artist])) :
-      s.lang==='other' && lyricLang(r)==='zh'));
+    lyricLang(r)==='zh');
 }
 const cleanT = s => String(s || '').replace(languageLabel,'').replace(/\s*(?:[-–]|[（(])\s*Netflix影集《[^》]+》(?:片尾曲|主題曲|主题曲|插曲).*$/i,'')
   .replace(/[（(\[【]([^）)\]】]*)[）)\]】]/g, (all, tag) =>

@@ -4,8 +4,8 @@ const nodes={},el=id=>nodes[id]??={addEventListener(){},setAttribute(){},querySe
 const c=vm.createContext({document:{querySelector:el,querySelectorAll:()=>[],addEventListener(){}},location:{origin:'https://test.invalid'},localStorage:{getItem(){return null},setItem(){}},innerWidth:390,addEventListener(){},URLSearchParams,console});
 c.window=c;
 vm.runInContext(fs.readFileSync('app.js','utf8').split('/* ---------- boot')[0]+
-  'window.discover=s=>{song=s;searchSuggestions=async()=>window.hint;jsonp=async url=>({results:url.includes("limit=200")?window.catalog||[]:window.jpRows});return findEdition(s)};window.run=(s,started,prefer)=>{song=s;mode=started?"run":"wait";running=started;cur=started?2:-1;follow=true;base=0;jaReader={};openRecord=r=>window.opened=r;itunesFind=async()=>window.meta;jsonp=async()=>window.jp;api=async()=>window.rows;loadJapanese=()=>Promise.resolve(null);return japaneseEdition(s,prefer)};}',c);
-const base={title:'Moon',artist:'Sky',lang:'other',key:'l1',dur:200};
+  'window.display=s=>{song=s;showEdition(s,window.english)};window.discover=s=>{song=s;searchSuggestions=async()=>window.hint;jsonp=async url=>({results:url.includes("limit=200")?window.catalog||[]:window.jpRows});return findEdition(s)};window.run=(s,started,prefer)=>{song=s;mode=started?"run":"wait";running=started;cur=started?2:-1;follow=true;base=0;jaReader={};openRecord=r=>window.opened=r;itunesFind=async()=>window.meta;jsonp=async()=>window.jp;api=async()=>window.rows;loadJapanese=()=>Promise.resolve(null);return japaneseEdition(s,prefer)};}',c);
+const base={title:'Moon',artist:'Sky',lang:'other',lrc:'I know you are here with me',key:'l1',dur:200};
 const local={artistName:'Sky',trackName:'月',trackId:21,artistId:35,trackTimeMillis:200100};
 const lyrics=t=>Array.from({length:15},(_,i)=>'[0'+Math.floor(i/6)+':'+String((i%6)*10).padStart(2,'0')+']'+t+i).join('\n');
 const row={...local,id:88,duration:200,syncedLyrics:lyrics('月がきれい')};
@@ -63,6 +63,18 @@ async function run({record,apple,hit,started=false,prefer=true}={}){
  await probe([alt,{...unrelated,syncedLyrics:timed('朝は寒い',5)}],undefined);
  c.catalog=[{...local,artistId:99}];
  await probe([alt],undefined);
+
+ // Even a known pair must stay hidden on native and romanized lyrics.
+ c.english={...row,id:92,trackName:linked.title,syncedLyrics:linked.lrc};
+ for(const [lang,lrc] of [['ja',alt.syncedLyrics],['zh',lyrics('月亮在天空')],['other',lyrics('kimi wa koko ni')]]){
+   c.native={...linked,title:'月',lang,lrc,languageOption:c.english};
+   c.display(c.native);
+   assert.equal(el('#toggleLanguage').hidden,true);
+   assert.equal(el('#infoLanguage').hidden,true);
+   delete c.native.languageOption;
+   await c.discover(c.native);
+   assert.ok(!c.native.languageOption);
+ }
 
  console.log('Language selector, artist, live, duration, credits and alternate script checks passed');
 
