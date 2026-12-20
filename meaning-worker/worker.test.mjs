@@ -194,3 +194,17 @@ assert.equal((await translation(3)).status,200);
 assert.equal((await request(9)).status,429);
 assert.equal((await translation(2)).headers.get('X-Meaning-Cache'),'HIT');
 console.log('Translation validation, coalescing, separate cache keys and shared daily cap passed');
+env.SEARCH_DAILY_LIMIT='10';
+let editionCalls=0;
+globalThis.fetch=async(url,opts)=>{
+  editionCalls++;
+  const input=JSON.parse(JSON.parse(opts.body).messages[1].content);
+  assert.equal(input.edition,'en');
+  return Response.json({choices:[{finish_reason:'stop',message:{content:input.artist==='YOASOBI'?'たぶん|ja':'Guess|en'}}]});
+};
+const english={title:"Haven't (English Version)",artist:'YOASOBI',edition:'en'};
+assert.equal((await search({...english,edition:'bad'})).status,400);
+assert.equal((await (await search(english)).json()).suggestions,'たぶん|ja');
+assert.equal((await search(english)).headers.get('X-Meaning-Cache'),'HIT');
+assert.equal((await (await search({...english,artist:'Other'})).json()).suggestions,'');
+assert.equal(editionCalls,2);

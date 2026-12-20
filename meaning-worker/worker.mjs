@@ -64,6 +64,14 @@ function searchInput(url) {
   const params=url.searchParams;
   const title=params.get('title')?.normalize('NFKC').trim();
   const artist=(params.get('artist') || '').normalize('NFKC').trim();
+  if(url.pathname==='/search' && params.has('edition')){
+    const edition=params.get('edition');
+    if(!/^(en|ja|zh|ko|th|vi|yue)$/.test(edition)||!artist||params.size!==3)return null;
+    const copy=new URL(url);
+    copy.searchParams.delete('edition');
+    const song=searchInput(copy);
+    return song && {...song,edition};
+  }
   if (params.has('initials')) {
     const initials=params.get('initials');
     return params.size===1 && /^[a-z]{2,10}$/.test(initials) ? {initials} : null;
@@ -84,7 +92,9 @@ function creditInput(url){
 }
 
 async function suggest(input,key) {
-  const task=input.initials ?
+  const task=input.edition ?
+    'Identify an officially recorded different-language adaptation of the same song by the SAME artist. Input edition is the sung language code. For English versions find the original title in native script. For others prefer the official English recording. Never translate a title literally, suggest romanization, a different composition, live version, cover or another singer. Return exactly one line: official alternate song title|language code. Codes: ja, en, ko, zh (Mandarin), yue (Cantonese), vi, th. Include any official version suffix. If no known alternate recording reply UNKNOWN.' :
+    input.initials ?
     'List up to five real Chinese songs with exactly the given pinyin initials. Each line must be Chinese title|singer|Mandarin or Cantonese.' :
     /\p{Script=Han}/u.test(input.title) && /[a-z]/i.test(input.artist) ?
     'Resolve the Latin artist credit to the established Chinese stage name for this exact song. Output one line: same Simplified Chinese title|same Traditional Chinese title|Chinese artist. No covers, literal translations or alternative artists.' :
@@ -99,6 +109,10 @@ async function suggest(input,key) {
   if (choice?.finish_reason!=='stop') throw new Unavailable(502,'Incomplete suggestions');
   const text=choice.message.content.trim();
   if (text==='UNKNOWN') return '';
+  if(input.edition) {
+    const m=text.match(/^([^|<>\p{Cc}]{1,100})\s*\|\s*(ja|en|ko|zh|yue|vi|th)$/u);
+    return m && m[2]!==input.edition ? m[1].trim()+'|'+m[2] : '';
+  }
   const rows=text.split('\n').filter(line=>{
     const fields=line.split('|').map(x=>x.trim());
     return fields.length===3 && fields.every(x=>/^[\p{L}\p{N} ·&、，,.!?'’()（）-]{1,60}$/u.test(x)) &&

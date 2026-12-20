@@ -301,3 +301,12 @@ html,body,button,a,input,.seg,#stage{touch-action:manipulation}
 #sing.expanded #sArt{display:none}
 .iart{width:84px;height:84px;border-radius:12px}
 @media(max-width:420px){#sArt{width:32px;height:32px}#bSong{gap:5px;padding-inline:0}}
+
+#bLanguage:not([hidden]){display:inline-flex;align-items:center;gap:3px;padding:3px;border:1px solid var(--dim);border-radius:22px;font-size:13px}
+#bLanguage span{padding:5px 12px;border-radius:18px}
+#bLanguage [aria-current]{background:var(--hl);color:#171020;font-weight:700}
+
+#bLanguage span{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;font-size:12px}
+#bLanguage small{display:block;max-width:140px;overflow:hidden;text-overflow:ellipsis;font-size:11px}
+#bLanguage:not([hidden]){min-width:min(210px,95%);border-radius:17px}
+#bLanguage span{border-radius:13px}
