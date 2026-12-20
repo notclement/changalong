@@ -18,6 +18,10 @@ globalThis.fetch = async (url,options) => {
   }
   assert.equal(options.headers.Authorization,'Bearer test-only');
   assert.equal(url,'https://api.deepseek.com/chat/completions');
+  const prompt=JSON.parse(options.body).messages[0].content;
+  assert.match(prompt,/singular they/);
+  assert.match(prompt,/vocalist, narrator, addressee/);
+  assert.match(prompt,/僕/);
   assert.match(JSON.parse(options.body).messages[0].content,/60 to 80 words total/);
   const lyrics=JSON.parse(JSON.parse(options.body).messages[1].content).lyrics;
   assert.ok(lyrics.endsWith('ending') && lyrics.startsWith('start\na') && lyrics.length<6010);
@@ -26,10 +30,14 @@ globalThis.fetch = async (url,options) => {
 };
 assert.equal((await request('hello')).status,404);
 assert.equal((await request(1,'https://another.invalid')).status,403);
+service.save('1','Legacy guess that should not reach any new or returning listener.');
 const [first,second] = await Promise.all([request(1),request(1)]);
 assert.equal((await first.json()).meaning,expected);
 assert.equal((await second.json()).meaning,expected);
 assert.equal((await request(1)).headers.get('X-Meaning-Cache'),'HIT');
+const fresh=await worker.fetch(new Request('https://test.invalid/meaning-v2/1',{headers:{Origin:env.APP_ORIGIN}}),env);
+assert.equal(fresh.headers.get('X-Meaning-Cache'),'HIT');
+assert.equal((await fresh.json()).meaning,expected);
 assert.equal(lookups,1);
 assert.equal((await request(5)).status,200);
 assert.equal((await request(6)).status,429);
@@ -81,11 +89,11 @@ assert.equal((await request(1)).status,200);
 assert.equal(searches,2);
 console.log('Separate search quota and cache passed');
 
-db.prepare('UPDATE meanings SET created=? WHERE id=?').run(Date.now()-360*86400000,'1');
+db.prepare('UPDATE meanings SET created=? WHERE id=?').run(Date.now()-360*86400000,'meaning:v2:1');
 service.lastCleanup=0;
-service.save('2',expected);
+service.save('meaning:v2:2',expected);
 assert.equal((await request(1)).headers.get('X-Meaning-Cache'),'HIT');
-db.prepare('UPDATE meanings SET created=? WHERE id=?').run(Date.now()-375*86400000,'1');
+db.prepare('UPDATE meanings SET created=? WHERE id=?').run(Date.now()-375*86400000,'meaning:v2:1');
 assert.equal((await request(1)).headers.get('X-Meaning-Cache'),'STALE');
 assert.equal(calls,2);
 assert.equal(creditStatus({is_available:false}),'low');

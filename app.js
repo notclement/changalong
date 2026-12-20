@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, AMLL, LyricPinyin or StreetVoice, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.25';
+const VERSION = '1.3.26';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -341,7 +341,72 @@ function preferChinese(list,title,names) {
   }
   return list;
 }
+// Only bridge titles when the same Apple recording is listed in Japan.
+async function japaneseEdition(s, prefer) {
+  if(!['other','ja'].includes(s.lang) || !s.artist || !s.dur || !/[a-z]/i.test(s.title) ||
+     /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(s.title) ||
+     edition(s.title) || versionTag(s.title+' '+(s.album||'')) || alternateLanguage(s))return;
+  const seq=searchSeq;
+  const current=()=>song===s && seq===searchSeq && !$('#sing').hidden;
+  const meta=await itunesFind(s.title,s.artist);
+  if(!current() || !meta?.jp?.length)return;
+  const cuts=meta.jp.filter(([,ms])=>Math.abs(ms/1000-s.dur)<=3);
+  if(!cuts.length)return;
+  const key='jpTitle1.'+cuts.map(c=>c[0]).join(',');
+  let local=store.get(key,null);
+  if(!local){
+    const response=await jsonp('https://itunes.apple.com/lookup?country=JP&id='+cuts.map(c=>c[0]).join(','));
+    const matches=response?.results?.filter(r=>r.artistId===meta.artistId &&
+      cuts.some(([id,ms])=>id===r.trackId && Math.abs(ms-r.trackTimeMillis)<=1000) &&
+      (KANA.test(r.trackName)||isZh(r.trackName)) && !edition(r.trackName) && !versionTag(r.trackName));
+    if(!matches?.length || new Set(matches.map(r=>r.trackName)).size!==1)return;
+    local={title:matches[0].trackName,artist:matches[0].artistName};
+    store.set(key,local);
+  }
+  if(!current())return;
+  if(s.lang==='ja'){
+    s.englishTitle=s.title;
+    s.title=local.title;
+    s.record={...s.record,title:s.title,englishTitle:s.englishTitle};
+    cacheSong(s.record);rememberHistory(s,'ja');
+    setLine($('#sT'),esc(s.title));setLine($('#sP'),esc(titleReading(s.title,'ja')));
+    renderInfoTitle(s);renderLists();
+    return;
+  }
+  const names=[...new Set([local.artist,s.artist])];
+  for(const name of names){
+    const rows=await api('/search?'+new URLSearchParams({track_name:local.title,artist_name:name}));
+    if(!current())return;
+    const candidate=rows.filter(r=>!r.instrumental && r.syncedLyrics &&
+      r.trackName.normalize('NFKC')===local.title.normalize('NFKC') &&
+      names.some(a=>squash(a)===squash(r.artistName)) && Math.abs(s.dur-r.duration)<=3 &&
+      !versionTag(r.trackName+' '+(r.albumName||'')) && lyricLang(r)==='ja' &&
+      (r.syncedLyrics.match(/[ぁ-ゖァ-ヺ]/g)||[]).length>=10 && parseLRC(r.syncedLyrics).lines.length>=8)
+      .sort((a,b)=>Math.abs(a.duration-s.dur)-Math.abs(b.duration-s.dur))[0];
+    if(!candidate)continue;
+    const jp={...candidate,englishTitle:s.title};
+    s.alts=[jp,...(s.alts||[]).filter(r=>r.id!==jp.id)];
+    s.languageOption=jp;
+    const pending=loadJapanese();
+    // A late result must never replace an active song or a manual choice.
+    if(prefer && mode==='wait' && !running && cur===-1 && now()===0 && follow &&
+       !$('#veil').classList.contains('show') && !document.hidden){
+      openRecord(recordFromTrack(jp),s.alts,!jaReader);
+      const opened=song;
+      if(!jaReader && opened.key===keyOf(jp))pending.then(reader=>addRomaji(opened,reader));
+    }else{
+      $('#bLanguage').textContent='Switch to Japanese · '+local.title;
+      $('#bLanguage').hidden=false;
+    }
+    return;
+  }
+}
+
+
 function alternateLanguage(s) {
+  if(s.languageOption)return s.languageOption;
+  if(s.lang==='ja' && s.englishTitle)return s.alts?.find(r=>lyricLang(r)==='other' &&
+    sameSinger(r,[s.artist]) && sameSong(r,s.englishTitle) && Math.abs(r.duration-s.dur)<=3) || null;
   if (!s.alts) return null;
   return s.alts.find(r=>keyOf(r)!==s.key && (sameFamily(s.title,r.trackName) || (s.englishTitle && sameFamily(s.englishTitle,r.trackName))) &&
     (sameSinger(r,[s.artist]) || (Math.abs(s.dur-r.duration)<=3 &&
@@ -1083,7 +1148,7 @@ const itSearch = async (term, country) => { const d = await jsonp('https://itune
 // Coalesce cover and duration lookups for the same recording.
 const applePending = new Map();
 async function itunesFind(title, artist) {
-  const k = 'it3.' + squash(title) + '|' + squash(artist);
+  const k = (/^[\x20-\x7e]+$/.test(title)?'it4.':'it3.') + squash(title) + '|' + squash(artist);
   const cached = store.get(k,null);
   if (cached) return cached;
   if (!applePending.has(k)) {
@@ -1129,7 +1194,9 @@ async function appleTrack(title,artist,k) {
       if (zhPart(tw.trackName)) zhTitle=tw.trackName;
     }
   }
-  const v = hit ? { trackId:hit.trackId, artistId:hit.artistId, covers: rs.filter(r=>r.artworkUrl100 && (r===hit || pick([r]))).slice(0,6)
+  const v = hit ? { trackId:hit.trackId, artistId:hit.artistId, jp: rs.filter(r=>r.artistId && r.artistId===hit.artistId && Number.isSafeInteger(r.trackId) &&
+      /^(?:J-Pop|J-Rock|Japanese|Anime|アニメ|歌謡曲|演歌)/i.test(r.primaryGenreName) && pick([r]))
+      .slice(0,6).map(r=>[r.trackId,r.trackTimeMillis]), covers: rs.filter(r=>r.artworkUrl100 && (r===hit || pick([r]))).slice(0,6)
       .map(r=>[r.collectionName||'',r.trackTimeMillis/1000,r.artworkUrl100]),
     art: hit.artworkUrl100 || '', zhArtist, zhTitle,
     album: hit.collectionName || '', uniqueCut: rs.every(r=>!pick([r]) || Math.abs(r.trackTimeMillis-hit.trackTimeMillis)<=3000),
@@ -1574,6 +1641,26 @@ let thaiReader=null, jaReader=null, jaPending=null, openSequence=0;
 function loadJapanese(){
   return jaPending ??= import('./japanese.js?v='+VERSION).then(m=>m.load(VERSION)).catch(()=>{jaPending=null;return null;});
 }
+function prepareSweep(song) {
+  const lang=song.lang;
+  // How fast this song is sung: from lines sung back-to-back, seconds per syllable (30th percentile = the
+  // brisk lines). A line's sweep then lasts as long as its syllables need, not until the next line starts,
+  // so a quick line followed by a pause no longer crawls.
+  const per = song.lines.map((l, i) => { const nx = song.lines[i + 1], n = lang==='ja'?l.u.reduce((a,u)=>a+(u.weight||1),0):l.u.length; return (!l.credit && nx && n >= 4 && nx.t - l.t < 8) ? (nx.t - l.t) / n : null; }).filter(Boolean).sort((a, b) => a - b);
+  song.rate = Math.min(0.8, Math.max(0.18, per.length ? per[Math.floor(per.length * 0.3)] : 0.42));
+  song.lines.forEach((l, i) => {
+    const nx = song.lines[i + 1], gap = nx ? nx.t - l.t : 6;
+    // Sung straight into the next line: fill the whole gap (held notes, a long 啊… at the start).
+    // Followed by a pause: sweep at the song's pace, then wait.
+    const need = (lang==='ja'?l.u.reduce((a,u)=>a+(u.weight||1),0):l.u.length) * song.rate * 1.15 + 0.3;
+    if (!song.estimated) l.end = l.words ? Math.max(l.t + 0.3, l.u.at(-1).tm[1]) : l.t + Math.max(0.6, gap < need * 1.8 ? gap - 0.15 : Math.min(need, 7));
+    // Uneven sweep: interjections (啊, 哦, oh…) and the last syllable are usually held longer.
+    l.w = l.u.map((u, k) => (u.weight || (INTERJ.test(u.h) ? 3 : 1)) * (k === l.u.length - 1 ? 1.6 : 1));
+    l.cum = []; l.W = l.w.reduce((a, w, k) => (l.cum[k] = a, a + w), 0);
+  });
+  // Lines that start after a pause (intro, instrumental, long breath) get a 3-2-1 dot countdown.
+  song.lines.forEach((l, i) => { const p = song.lines[i - 1]; l.lead = song.timed && !song.estimated && !l.credit && (!p || p.credit ? (l.t >= 2.5) : (l.t - p.end >= 3.5)); });
+}
 function addRomaji(s,reader) {
   if(song!==s || s.lang!=='ja')return;
   if(!reader){toast('Romaji unavailable. Showing original lyrics.');return;}
@@ -1586,6 +1673,7 @@ function addRomaji(s,reader) {
     l.words=l.u.length>0 && l.u.every(u=>u.tm);
   });
   s.wordSync=s.lines.some(l=>l.words);
+  prepareSweep(s);
   s.tags=s.tags.map(t=>t==='Japanese'?LANG_TAG.ja:t);
   for(const tag of $('#sG').children)if(tag.textContent==='Japanese')tag.textContent=LANG_TAG.ja;
   setLine($('#sP'),esc(titleReading(s.title,'ja')));
@@ -1593,6 +1681,7 @@ function addRomaji(s,reader) {
   renderStage();
   applyOverlay(s);
   go(cur);
+  if(cur<0 && follow)scrollToLine(0,true);
 }
 async function loadThai(){
   let timer;
@@ -1604,7 +1693,7 @@ async function loadThai(){
   } catch { return null; }
   finally { clearTimeout(timer); }
 }
-function openRecord(rec, alts, plainReading=false) {
+function openRecord(rec, alts, plainReading=false, preferJapanese=false) {
   if(pendingRelease && song?.key!==rec.key && switchRelease({rec,alts}))return;
   const opening=++openSequence, seq=searchSeq;
   const lang = detectLang(rec.lrc.replace(/\[[^\]]*\]|<[^>]*>/g, ''));
@@ -1662,23 +1751,7 @@ function openRecord(rec, alts, plainReading=false) {
   song.names = Object.fromEntries(Object.entries(names).map(([n, v]) => [v, n]));
   song.lines.forEach((l, i) => { const p = song.lines[i - 1]; l.turn = !!l.v && (!p || p.v !== l.v || p.credit); });
   log('voices', song.duet ? JSON.stringify(names) || 'markers' : 'none');
-  // How fast this song is sung: from lines sung back-to-back, seconds per syllable (30th percentile = the
-  // brisk lines). A line's sweep then lasts as long as its syllables need, not until the next line starts,
-  // so a quick line followed by a pause no longer crawls.
-  const per = song.lines.map((l, i) => { const nx = song.lines[i + 1], n = lang==='ja'?l.u.reduce((a,u)=>a+(u.weight||1),0):l.u.length; return (!l.credit && nx && n >= 4 && nx.t - l.t < 8) ? (nx.t - l.t) / n : null; }).filter(Boolean).sort((a, b) => a - b);
-  song.rate = Math.min(0.8, Math.max(0.18, per.length ? per[Math.floor(per.length * 0.3)] : 0.42));
-  song.lines.forEach((l, i) => {
-    const nx = song.lines[i + 1], gap = nx ? nx.t - l.t : 6;
-    // Sung straight into the next line: fill the whole gap (held notes, a long 啊… at the start).
-    // Followed by a pause: sweep at the song's pace, then wait.
-    const need = (lang==='ja'?l.u.reduce((a,u)=>a+(u.weight||1),0):l.u.length) * song.rate * 1.15 + 0.3;
-    if (!song.estimated) l.end = l.words ? Math.max(l.t + 0.3, l.u.at(-1).tm[1]) : l.t + Math.max(0.6, gap < need * 1.8 ? gap - 0.15 : Math.min(need, 7));
-    // Uneven sweep: interjections (啊, 哦, oh…) and the last syllable are usually held longer.
-    l.w = l.u.map((u, k) => (u.weight || (INTERJ.test(u.h) ? 3 : 1)) * (k === l.u.length - 1 ? 1.6 : 1));
-    l.cum = []; l.W = l.w.reduce((a, w, k) => (l.cum[k] = a, a + w), 0);
-  });
-  // Lines that start after a pause (intro, instrumental, long breath) get a 3-2-1 dot countdown.
-  song.lines.forEach((l, i) => { const p = song.lines[i - 1]; l.lead = song.timed && !song.estimated && !l.credit && (!p || p.credit ? (l.t >= 2.5) : (l.t - p.end >= 3.5)); });
+  prepareSweep(song);
   log('rate', song.rate.toFixed(2), 's/syllable');
   if (song.timed && !song.dur) song.dur = song.lines.at(-1).t + 10;
   setLine($('#sT'), esc((lang==='ja'?song.title:simp(song.title)) || 'Lyrics'));
@@ -1689,7 +1762,7 @@ function openRecord(rec, alts, plainReading=false) {
   if (edition(song.title)) tags.push(edition(song.title));
   const other=alternateLanguage(song);
   $('#bLanguage').hidden=!other;
-  $('#bLanguage').textContent=other ? 'Switch to '+(song.lang==='zh'?'English':'Chinese')+' · '+other.artistName : '';
+  $('#bLanguage').textContent=other ? 'Switch to '+(song.lang==='zh'||song.lang==='ja'?'English':'Chinese')+' · '+other.artistName : '';
   song.tags = tags;
   $('#sG').innerHTML = tags.filter(Boolean).map(t => '<span class="' + tagCls(t).trim() + '">' + esc(t) + '</span>').join('');
   setLine($('#sP'), esc(titleReading(song.title, lang)));
@@ -1710,6 +1783,7 @@ function openRecord(rec, alts, plainReading=false) {
   $('#bTap').setAttribute('aria-label',$('#tapH').textContent);
   applyPrefs();
   show('sing'); renderLists();
+  japaneseEdition(song,preferJapanese).catch(()=>{});
   if(prefs.translations)updateCaptions(song);
   if (!song.lines.length) banner('This entry has no lyric lines.');
 }
@@ -2008,7 +2082,7 @@ async function sharedMeaning(s) {
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
     const id = providerId(s);
-    const response = await fetch(MEANING_ORIGIN+'/meaning/'+id, {
+    const response = await fetch(MEANING_ORIGIN+'/meaning-v2/'+id, {
       signal:controller.signal, credentials:'omit', referrerPolicy:'no-referrer'
     });
     if (!response.ok) return null;
@@ -2077,7 +2151,7 @@ async function aiInitials(q) {
   return out;
 }
 async function loadAbout(s) {
-  const key='meaning1.'+s.key, box=$('#about'), more=$('#aboutMore');
+  const key='meaning2.'+s.key, box=$('#about'), more=$('#aboutMore');
   more.hidden=true;
   more.onclick=null;
   let text=store.get(key,'');
@@ -2367,7 +2441,7 @@ async function loadShortcutSong(title, artist, q, music) {
       $('#results').insertAdjacentHTML('afterbegin','<p class="msg">'+note+'</p>');
       return true;
     }
-    openRecord(recordFromTrack(list[0]), list);
+    openRecord(recordFromTrack(list[0]), list, false, !music && !edition(title) && !versionTag(title));
     toast((list.ai ? 'Closest match: ' : 'Found ') + list[0].trackName);
   } catch (e) { if (seq === searchSeq) $('#results').innerHTML = '<p class="msg">Couldn’t reach the lyrics server. Check your connection, then search below.</p>'; }
   return true;
