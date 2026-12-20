@@ -1,10 +1,10 @@
 // Realistic metadata shape with a fictional artist. No network or dictionary needed.
 const fs=require('node:fs'), vm=require('node:vm'), assert=require('node:assert/strict');
-const nodes={},el=id=>nodes[id]??={addEventListener(){},setAttribute(){},classList:{contains:()=>false}};
+const nodes={},el=id=>nodes[id]??={addEventListener(){},setAttribute(){},querySelector(){return {value:0,setAttribute(){}}},style:{setProperty(){}},dataset:{},classList:{contains:()=>false}};
 const c=vm.createContext({document:{querySelector:el,querySelectorAll:()=>[],addEventListener(){}},location:{origin:'https://test.invalid'},localStorage:{getItem(){return null},setItem(){}},innerWidth:390,addEventListener(){},URLSearchParams,console});
 c.window=c;
 vm.runInContext(fs.readFileSync('app.js','utf8').split('/* ---------- boot')[0]+
-  'window.discover=s=>{song=s;searchSuggestions=async()=>window.hint;jsonp=async()=>({results:window.jpRows});return findEdition(s)};window.run=(s,started,prefer)=>{song=s;mode=started?"run":"wait";running=started;cur=started?2:-1;follow=true;base=0;jaReader={};openRecord=r=>window.opened=r;itunesFind=async()=>window.meta;jsonp=async()=>window.jp;api=async()=>window.rows;loadJapanese=()=>Promise.resolve(null);return japaneseEdition(s,prefer)};}',c);
+  'window.discover=s=>{song=s;searchSuggestions=async()=>window.hint;jsonp=async url=>({results:url.includes("limit=200")?window.catalog||[]:window.jpRows});return findEdition(s)};window.run=(s,started,prefer)=>{song=s;mode=started?"run":"wait";running=started;cur=started?2:-1;follow=true;base=0;jaReader={};openRecord=r=>window.opened=r;itunesFind=async()=>window.meta;jsonp=async()=>window.jp;api=async()=>window.rows;loadJapanese=()=>Promise.resolve(null);return japaneseEdition(s,prefer)};}',c);
 const base={title:'Moon',artist:'Sky',lang:'other',key:'l1',dur:200};
 const local={artistName:'Sky',trackName:'月',trackId:21,artistId:35,trackTimeMillis:200100};
 const lyrics=t=>Array.from({length:15},(_,i)=>'[0'+Math.floor(i/6)+':'+String((i%6)*10).padStart(2,'0')+']'+t+i).join('\n');
@@ -41,7 +41,29 @@ async function run({record,apple,hit,started=false,prefer=true}={}){
  await check([{...row,syncedLyrics:lyrics('月亮在天空')}],undefined);
  await check([{...row,trackName:'Other'}],undefined);
  await check([row],undefined,{title:'Moon (Live)'});
- await check([{...row,trackName:'たぶん',artistName:'YOASOBI'}],88,{artist:'YOASOBI',title:"Haven’t (English Version)"});
+ await check([{...row,trackName:'たぶん',artistName:'YOASOBI'}],undefined,{artist:'YOASOBI',title:"Haven’t (English Version)"});
+ // Two plausible same-length tracks with different names. Only the timing matches.
+ const timed=(word,interval)=>Array.from({length:40},(_,i)=>{
+   const t=i*interval;
+   return '['+String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0')+']'+word+i;
+ }).join('\n');
+ const linked={...current,lrc:timed('I know you are here with me',5)};
+ c.catalog=[local,{...local,trackId:23,trackName:'朝'}];
+ const alt={...row,syncedLyrics:timed('月がきれい',5)};
+ const unrelated={...row,id:89,trackName:'朝',syncedLyrics:timed('朝は寒い',4)};
+ c.rows=[unrelated,alt];c.hint='';
+
+ const probe=async(records,expected)=>{
+   const active={...linked};c.rows=records;
+   await c.discover(active);
+   assert.equal(active.languageOption?.id,expected);
+ };
+ await probe([unrelated,alt],88);
+ await probe([unrelated],undefined);
+ await probe([alt,{...unrelated,syncedLyrics:timed('朝は寒い',5)}],undefined);
+ c.catalog=[{...local,artistId:99}];
+ await probe([alt],undefined);
+
  console.log('Language selector, artist, live, duration, credits and alternate script checks passed');
 
 })();
