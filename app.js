@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, AMLL, LyricPinyin or StreetVoice, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.29';
+const VERSION = '1.3.30';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -39,7 +39,7 @@ let song = null;          // {key,title,artist,album,dur,timed,lines,alts}
 let mode = 'idle';        // idle | wait | run | tap
 let cur = -1, base = 0, t0 = 0, running = false, ended = false, follow = true, followT = 0, seeking = false;
 let lastResults = [], paused = false, yueOn = false, lastPrep = -1;
-const prefs = { languageSlider:store.get('languageSlider',true)!==false, vi:store.get('vi',false)===true, mode: store.get('mode', 'm-both') === 'm-py' ? 'm-py' : 'm-both', size: store.get('size2', Math.round(Math.min(60, Math.max(34, Math.min(innerWidth, 900) / 10)))), script: store.get('script', 'simp'), hl: store.get('hl', 'sweep'), skin: store.get('skin', 'dark'), translations: store.get('translations',false) === true };
+const prefs = { vi:store.get('vi',false)===true, mode: store.get('mode', 'm-both') === 'm-py' ? 'm-py' : 'm-both', size: store.get('size2', Math.round(Math.min(60, Math.max(34, Math.min(innerWidth, 900) / 10)))), script: store.get('script', 'simp'), hl: store.get('hl', 'sweep'), skin: store.get('skin', 'dark'), translations: store.get('translations',false) === true };
 
 /* ---------- LRC + pinyin ---------- */
 // Returns lines with optional per-character times (ct) from enhanced LRC word tags: [00:12.00]<00:12.00>你<00:12.40>好<00:13.00>
@@ -411,7 +411,8 @@ function showEdition(s,r){
   if(song!==s)return;
   const a=sungCode(s.lang,s.title,s.lrc), b=r && rowCode(r);
   const enabled=b && a!==b;
-  $('#languageRow').hidden=!enabled || !prefs.languageSlider;
+  $('#toggleLanguage').hidden=!enabled;
+  setLanguageSlider(false);
   for(const control of [$('#bLanguage'),$('#infoLanguage')]){
     control.hidden=!enabled;
     if(!enabled)continue;
@@ -441,7 +442,7 @@ function showEdition(s,r){
       e.preventDefault();
       input.value=(['Enter',' '].includes(e.key)? !right:['ArrowRight','ArrowUp','End'].includes(e.key))?100:0;
       input.onchange();
-      control.querySelector('input')?.focus({preventScroll:true});
+      ($('#languageRow').hidden ? $('#toggleLanguage') : control.querySelector('input'))?.focus({preventScroll:true});
     };
     paint();
   }
@@ -2015,7 +2016,6 @@ function applyPrefs() {
   for (const b of document.querySelectorAll('#segHl button')) b.setAttribute('aria-pressed', b.dataset.v === prefs.hl);
   for (const b of document.querySelectorAll('#segScript button')) b.setAttribute('aria-pressed', b.dataset.v === prefs.script);
   for(const b of document.querySelectorAll('#segVi button'))b.setAttribute('aria-pressed',(b.dataset.v==='on')===prefs.vi);
-  for(const b of document.querySelectorAll('#segLanguage button'))b.setAttribute('aria-pressed',(b.dataset.v==='on')===prefs.languageSlider);
   for (const b of document.querySelectorAll('#segTranslations button')) b.setAttribute('aria-pressed', (b.dataset.v==='on')===prefs.translations);
   for (const b of document.querySelectorAll('#segSkin button')) b.setAttribute('aria-pressed', b.dataset.v === prefs.skin);
 }
@@ -2472,17 +2472,21 @@ function openSongInfo() {
   loadAbout(song);
 }
 function setLanguageSlider(on){
-  prefs.languageSlider=on;
-  store.set('languageSlider',on);
-  $('#languageRow').hidden=!on || $('#bLanguage').hidden;
-  applyPrefs();
-  if(song && follow)scrollToLine(Math.max(0,cur),true);
+  $('#languageRow').hidden=!on;
+  $('#toggleLanguage').setAttribute('aria-expanded',String(on));
 }
-$('#hideLanguage').onclick=()=>setLanguageSlider(false);
-$('#segLanguage').onclick=e=>{
-  const b=e.target.closest('button');
-  if(b)setLanguageSlider(b.dataset.v==='on');
+$('#toggleLanguage').onclick=e=>{
+  const open=$('#languageRow').hidden;
+  setLanguageSlider(open);
+  if(open && e.detail===0)$('#bLanguage input')?.focus({preventScroll:true});
 };
+$('#hideLanguage').onclick=()=>{
+  setLanguageSlider(false);
+  $('#toggleLanguage').focus({preventScroll:true});
+};
+document.addEventListener('pointerdown',e=>{
+  if(!$('#languageRow').hidden && !e.target.closest('#toggleLanguage,#languageRow'))setLanguageSlider(false);
+});
 function switchEdition(){
   const other=song && alternateLanguage(song);
   if (!other)return;
@@ -2586,7 +2590,11 @@ function syncFull(){
 }
 document.addEventListener('fullscreenchange',syncFull);
 document.addEventListener('webkitfullscreenchange',syncFull);
-document.addEventListener('keydown',e=>{if(e.key==='Escape' && expanded)exitFull();});
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Escape')return;
+  if(!$('#languageRow').hidden)$('#hideLanguage').click();
+  else if(expanded)exitFull();
+});
 fullButton.onclick=()=>{
   if(expanded)return exitFull();
   paintFull(true);
