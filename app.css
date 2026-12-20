@@ -294,17 +294,22 @@ html,body,button,a,input,.seg,#stage{touch-action:manipulation}
 #sing.expanded .nudge{min-height:46px}
 @media(min-width:540px){.shead{grid-template-columns:90px minmax(0,1fr) 44px 44px}}
 
-#bSong{display:flex;align-items:center;justify-content:center;gap:8px}
+.shead .song{display:flex;align-items:center;justify-content:center;gap:8px}
+#bSong{display:flex;align-items:center;gap:5px;margin:0 auto;max-width:100%;padding:0;position:relative;touch-action:manipulation}
+#bSong::after{content:"";position:absolute;inset:50% 0 auto;transform:translateY(-50%);height:44px}
+#bSong svg{flex:none;width:16px;height:16px;color:var(--dim)}
+#bSong:active svg{color:var(--hl)}
+#sG{padding:0;margin-inline:auto;max-width:100%}
 .song-copy{min-width:0;flex:1}
 #sArt{flex:none;object-fit:cover;border-radius:8px;box-shadow:0 2px 6px #0003}
 #sing.expanded #sArt{display:none}
 .iart{width:84px;height:84px;border-radius:12px}
-@media(max-width:420px){#sArt{width:32px;height:32px}#bSong{gap:5px;padding-inline:0}}
+@media(max-width:420px){#sArt{width:32px;height:32px}.shead .song{gap:5px;padding-inline:0}}
 
 
 .shead{position:relative}
 .song-nav{display:flex;align-items:center}
-#toggleLanguage{color:var(--hl)}
+#toggleLanguage{color:var(--hl);flex:none;touch-action:manipulation}
 #toggleLanguage svg{width:19px;height:19px}
 #toggleLanguage[aria-expanded=true]{background:var(--sf2)}
 @media(max-width:539px){

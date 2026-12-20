@@ -1,7 +1,7 @@
 /* ChàngAlong (唱 Along) — PWA. Lyrics from LRCLIB, AMLL, LyricPinyin or StreetVoice, pinyin from pinyin-pro (bundled), song ID from iOS Shazam via a Shortcut. */
 {
 'use strict';
-const VERSION = '1.3.32';
+const VERSION = '1.3.33';
 const API = 'https://lrclib.net/api';
 const APP_URL = location.origin + location.pathname;
 const $ = s => document.querySelector(s);
@@ -2486,6 +2486,7 @@ function setLanguageSlider(on){
   $('#toggleLanguage').setAttribute('aria-expanded',String(on));
 }
 $('#toggleLanguage').onclick=e=>{
+  e.stopPropagation();
   const open=$('#languageRow').hidden;
   setLanguageSlider(open);
   if(open && e.detail===0)$('#bLanguage input')?.focus({preventScroll:true});
